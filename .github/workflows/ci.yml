@@ -35,7 +35,6 @@ jobs:
       API_BASE_URL: http://127.0.0.1:5000
       E2E_BASE_URL: http://127.0.0.1:5173
       CHROME_PATH: /usr/bin/google-chrome
-      PLAYWRIGHT_CORE_PATH: ${{ runner.temp }}/pw/node_modules/playwright-core
 
     steps:
       - name: Check out repository
@@ -66,6 +65,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/pw"
           npm install --prefix "$RUNNER_TEMP/pw" --no-save --no-audit --no-fund playwright-core
+          echo "PLAYWRIGHT_CORE_PATH=$RUNNER_TEMP/pw/node_modules/playwright-core" >> "$GITHUB_ENV"
 
       - name: Generate ephemeral CI test secret
         run: |
