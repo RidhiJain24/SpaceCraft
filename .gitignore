@@ -1,0 +1,61 @@
+# Dependencies
+node_modules/
+
+# Build output and tool caches
+dist/
+build/
+.vite/
+.cache/
+coverage/
+.nyc_output/
+*.tsbuildinfo
+
+# Environment files (keep documented examples)
+.env
+.env.*
+!.env.example
+
+# Logs, PIDs and local runtime files
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.pid
+
+# Private local model uploads and local database files
+backend/storage/
+/data/
+/.mongodb/
+/mongodb-data/
+/dump/
+*.bson
+*.sqlite
+*.sqlite3
+
+# Test screenshots, run reports and Playwright output
+tests/**/*.png
+tests/**/screenshots/
+*.last-run.json
+test-results/
+playwright-report/
+blob-report/
+
+# Editor and operating-system files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.history/
+
+# Local secret / key material
+*.pem
+*.key
+*.p12
+*.pfx

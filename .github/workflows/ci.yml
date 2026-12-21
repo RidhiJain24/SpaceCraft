@@ -1,0 +1,147 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    env:
+      MONGODB_URI: mongodb://127.0.0.1:27017/spacecraft_ci
+      CLIENT_ORIGIN: http://localhost:5173
+      API_BASE_URL: http://127.0.0.1:5000
+      E2E_BASE_URL: http://127.0.0.1:5173
+      CHROME_PATH: /usr/bin/google-chrome
+      PLAYWRIGHT_CORE_PATH: ${{ runner.temp }}/pw/node_modules/playwright-core
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci --no-audit --no-fund
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+
+      - name: Install Playwright core for browser suites
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --no-audit --no-fund playwright-core
+
+      - name: Generate ephemeral CI test secret
+        run: |
+          SECRET="$(openssl rand -hex 32)"
+          echo "::add-mask::$SECRET"
+          echo "JWT_SECRET=$SECRET" >> "$GITHUB_ENV"
+
+      - name: Start API and frontend servers
+        env:
+          PORT: "5000"
+          NODE_ENV: development
+          COOKIE_SECURE: "false"
+          VITE_API_PROXY_TARGET: http://127.0.0.1:5000
+        run: |
+          set -euo pipefail
+          (cd backend && nohup npm start > /tmp/spacecraft-backend.log 2>&1 &)
+          (cd frontend && nohup npm run dev -- --host 127.0.0.1 --port 5173 > /tmp/spacecraft-frontend.log 2>&1 &)
+
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5000/api/health >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 60 ]; then
+              echo "API did not become healthy in time."
+              tail -n 100 /tmp/spacecraft-backend.log || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5173/ >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 60 ]; then
+              echo "Frontend did not become ready in time."
+              tail -n 100 /tmp/spacecraft-frontend.log || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          curl -fsS http://127.0.0.1:5000/api/health
+          echo
+          google-chrome --version
+
+      - name: Run audit API regression suite
+        run: node tests/audit-api.cjs
+
+      - name: Run collaboration API suite
+        run: node tests/collaboration-api.cjs
+
+      - name: Run version history API suite
+        run: node tests/versions-api.cjs
+
+      - name: Run collaboration browser E2E suite
+        run: node tests/collaboration-e2e.cjs
+
+      - name: Run version history browser E2E suite
+        run: node tests/versions-e2e.cjs
+
+      - name: Show server logs on failure
+        if: failure()
+        run: |
+          echo "--- backend log ---"
+          tail -n 100 /tmp/spacecraft-backend.log || true
+          echo "--- frontend log ---"
+          tail -n 100 /tmp/spacecraft-frontend.log || true
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-failure-artifacts
+          path: |
+            tests/*.png
+            tests/*.last-run.json
+          if-no-files-found: ignore
+          retention-days: 7

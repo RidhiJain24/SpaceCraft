@@ -1,0 +1,622 @@
+const CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
+const METRES_PER_FOOT = 0.3048;
+
+export const ROOM_UNITS = ["m", "ft"];
+
+export const ROOM_LIMITS = {
+  m: { min: 1, max: 30 },
+  ft: { min: 3, max: 100 },
+};
+
+export const FURNITURE_MIN_SIZE = {
+  m: 0.2,
+  ft: 0.5,
+};
+
+export const ARCHITECTURE_MIN_WIDTH = {
+  m: 0.6,
+  ft: 2,
+};
+
+export const ARCHITECTURE_WALLS = ["top", "right", "bottom", "left"];
+
+export const ARCHITECTURE_WALL_ROTATION = {
+  top: 0,
+  right: 90,
+  bottom: 180,
+  left: 270,
+};
+
+export const MAX_FURNITURE_ITEMS = 80;
+
+export const FINISH_KEYS = ["linen", "clay", "olive", "walnut", "oak", "charcoal", "brass"];
+
+function furniture(name, defaultFinish) {
+  return { name, defaultFinish, kind: "furniture" };
+}
+
+function doorWindow(type, definition) {
+  return {
+    kind: "architecture",
+    defaultFinish: "oak",
+    fixedDepth: null,
+    allowsSwing: false,
+    allowsHinge: false,
+    ...definition,
+    type,
+  };
+}
+
+// This is the server's allow-list. The visual catalogue lives in the frontend;
+// the server only trusts known types and derives display names from here.
+// Architectural elements keep their own kind and wall-placement metadata.
+export const FURNITURE_CATALOG = {
+  sofa: furniture("Sofa", "linen"),
+  loveseat: furniture("Loveseat", "clay"),
+  "sectional-sofa": furniture("Sectional Sofa", "clay"),
+  armchair: furniture("Armchair", "linen"),
+  recliner: furniture("Recliner", "olive"),
+  "coffee-table": furniture("Coffee Table", "oak"),
+  "media-console": furniture("Media Console", "walnut"),
+  ottoman: furniture("Ottoman", "clay"),
+
+  bed: furniture("Bed", "linen"),
+  "king-bed": furniture("King Bed", "linen"),
+  "single-bed": furniture("Single Bed", "olive"),
+  wardrobe: furniture("Wardrobe", "oak"),
+  "tall-wardrobe": furniture("Tall Wardrobe", "walnut"),
+  nightstand: furniture("Nightstand", "walnut"),
+  dresser: furniture("Dresser", "oak"),
+
+  "kitchen-cabinet": furniture("Kitchen Cabinet", "oak"),
+  "kitchen-island": furniture("Kitchen Island", "walnut"),
+  "pantry-cabinet": furniture("Pantry Cabinet", "oak"),
+  refrigerator: furniture("Refrigerator", "charcoal"),
+  "kitchen-sink": furniture("Kitchen Sink", "oak"),
+  dishwasher: furniture("Dishwasher", "charcoal"),
+  "range-cooker": furniture("Range Cooker", "charcoal"),
+
+  "door-single": doorWindow("door-single", {
+    name: "Single Door",
+    elementType: "door",
+    defaultFinish: "oak",
+    heightRule: "width",
+    allowsSwing: true,
+    allowsHinge: true,
+  }),
+  "door-double": doorWindow("door-double", {
+    name: "Double Door",
+    elementType: "door",
+    defaultFinish: "walnut",
+    heightRule: "halfWidth",
+    allowsSwing: true,
+  }),
+  "door-sliding": doorWindow("door-sliding", {
+    name: "Sliding Door",
+    elementType: "door",
+    defaultFinish: "charcoal",
+    heightRule: "fixed",
+    fixedDepth: 0.22,
+  }),
+  "door-french": doorWindow("door-french", {
+    name: "French Doors",
+    elementType: "door",
+    defaultFinish: "oak",
+    heightRule: "halfWidth",
+    allowsSwing: true,
+  }),
+  "door-entrance": doorWindow("door-entrance", {
+    name: "Main Entrance Door",
+    elementType: "door",
+    defaultFinish: "walnut",
+    heightRule: "width",
+    allowsSwing: true,
+    allowsHinge: true,
+  }),
+  "window-standard": doorWindow("window-standard", {
+    name: "Standard Window",
+    elementType: "window",
+    defaultFinish: "charcoal",
+    heightRule: "fixed",
+    fixedDepth: 0.24,
+  }),
+  "window-sliding": doorWindow("window-sliding", {
+    name: "Sliding Window",
+    elementType: "window",
+    defaultFinish: "charcoal",
+    heightRule: "fixed",
+    fixedDepth: 0.24,
+  }),
+  "window-large": doorWindow("window-large", {
+    name: "Large Window",
+    elementType: "window",
+    defaultFinish: "charcoal",
+    heightRule: "fixed",
+    fixedDepth: 0.28,
+  }),
+  "window-double": doorWindow("window-double", {
+    name: "Double Window",
+    elementType: "window",
+    defaultFinish: "oak",
+    heightRule: "fixed",
+    fixedDepth: 0.24,
+  }),
+
+  "dining-table": furniture("Dining Table", "oak"),
+  "round-dining-table": furniture("Round Dining Table", "walnut"),
+  "dining-chair": furniture("Dining Chair", "clay"),
+  "dining-bench": furniture("Dining Bench", "oak"),
+  "bar-stool": furniture("Bar Stool", "walnut"),
+  sideboard: furniture("Sideboard", "walnut"),
+
+  desk: furniture("Desk", "oak"),
+  "l-shaped-desk": furniture("L-Shaped Desk", "walnut"),
+  "office-chair": furniture("Office Chair", "charcoal"),
+  "filing-cabinet": furniture("Filing Cabinet", "charcoal"),
+
+  bathtub: furniture("Bathtub", "linen"),
+  shower: furniture("Shower", "linen"),
+  "bathroom-vanity": furniture("Bathroom Vanity", "oak"),
+  toilet: furniture("Toilet", "linen"),
+  "pedestal-sink": furniture("Pedestal Sink", "linen"),
+  "towel-radiator": furniture("Towel Radiator", "brass"),
+  "washing-machine": furniture("Washing Machine", "charcoal"),
+
+  bookshelf: furniture("Bookshelf", "oak"),
+  "storage-cabinet": furniture("Storage Cabinet", "walnut"),
+  "hall-bench": furniture("Hall Bench", "clay"),
+  "shoe-cabinet": furniture("Shoe Cabinet", "oak"),
+  "chest-of-drawers": furniture("Chest of Drawers", "walnut"),
+
+  "floor-lamp": furniture("Floor Lamp", "brass"),
+  "table-lamp": furniture("Table Lamp", "brass"),
+  "pendant-light": furniture("Pendant Light", "brass"),
+  "area-rug": furniture("Area Rug", "clay"),
+  "round-rug": furniture("Round Rug", "olive"),
+  "indoor-plant": furniture("Indoor Plant", "olive"),
+  "floor-mirror": furniture("Floor Mirror", "walnut"),
+};
+
+const FURNITURE_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+const CONTAINMENT_EPSILON = 0.006;
+const ARCHITECTURE_TOLERANCE = 0.002;
+const SPAN_OVERLAP_EPSILON = 0.0015;
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function round(value, precision = 3) {
+  const factor = 10 ** precision;
+  return Math.round((value + Number.EPSILON) * factor) / factor;
+}
+
+function normalizeText(value) {
+  return typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+}
+
+function unitName(unit) {
+  return unit === "ft" ? "feet" : "metres";
+}
+
+function metresToUnit(metres, unit) {
+  return unit === "ft" ? metres / METRES_PER_FOOT : metres;
+}
+
+export function rotatedHalfExtents(width, height, rotationDegrees) {
+  const radians = (rotationDegrees * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(radians));
+  const sin = Math.abs(Math.sin(radians));
+
+  return {
+    halfWidth: (width * cos + height * sin) / 2,
+    halfHeight: (width * sin + height * cos) / 2,
+  };
+}
+
+export function validateRoomConfig(input) {
+  const errors = {};
+
+  if (!isPlainObject(input)) {
+    return { value: null, errors: { room: "Room details are required." } };
+  }
+
+  const allowedRoomKeys = new Set(["name", "width", "length", "unit"]);
+  if (Object.keys(input).some((key) => !allowedRoomKeys.has(key))) {
+    errors.room = "room contains unsupported fields.";
+  }
+
+  const name = normalizeText(input.name);
+  if (!name) {
+    errors["room.name"] = "Room name is required.";
+  } else if (name.length > 80) {
+    errors["room.name"] = "Room name must be 80 characters or fewer.";
+  } else if (CONTROL_CHARS.test(name)) {
+    errors["room.name"] = "Room name contains invalid characters.";
+  }
+
+  const unit = input.unit;
+  if (!ROOM_UNITS.includes(unit)) {
+    errors["room.unit"] = "Choose feet or metres.";
+  }
+
+  const limits = ROOM_LIMITS[unit] ?? ROOM_LIMITS.m;
+  const dimensions = {};
+
+  for (const key of ["width", "length"]) {
+    const value = input[key];
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      errors[`room.${key}`] = `${key === "width" ? "Width" : "Length"} must be a number.`;
+      continue;
+    }
+    if (value < limits.min || value > limits.max) {
+      errors[`room.${key}`] = `${key === "width" ? "Width" : "Length"} must be between ${
+        limits.min
+      } and ${limits.max} ${unitName(unit)}.`;
+      continue;
+    }
+    dimensions[key] = round(value);
+  }
+
+  if (Object.keys(errors).length > 0) return { value: null, errors };
+
+  return {
+    value: {
+      name,
+      width: dimensions.width,
+      length: dimensions.length,
+      unit,
+    },
+    errors,
+  };
+}
+
+function architectureHeight(catalogEntry, width, unit) {
+  if (catalogEntry.heightRule === "width") return round(width);
+  if (catalogEntry.heightRule === "halfWidth") return round(width / 2);
+  return round(metresToUnit(catalogEntry.fixedDepth ?? 0.2, unit));
+}
+
+function wallLength(wall, room) {
+  return wall === "left" || wall === "right" ? room.length : room.width;
+}
+
+function wallDepth(wall, room) {
+  return wall === "left" || wall === "right" ? room.width : room.length;
+}
+
+function wallPoint(wall, offset, room) {
+  if (wall === "right") return { x: room.width, y: offset };
+  if (wall === "bottom") return { x: round(room.width - offset), y: room.length };
+  if (wall === "left") return { x: 0, y: round(room.length - offset) };
+  return { x: offset, y: 0 };
+}
+
+function validateFurnitureProperties(input, catalogEntry, label) {
+  let finish = catalogEntry.defaultFinish;
+  if (input.properties === undefined) return { properties: { finish } };
+  if (!isPlainObject(input.properties)) return { error: `${label} has invalid properties.` };
+
+  const propertyKeys = Object.keys(input.properties);
+  if (propertyKeys.some((key) => key !== "finish")) {
+    return { error: `${label} has unsupported properties.` };
+  }
+  if (input.properties.finish !== undefined) {
+    if (!FINISH_KEYS.includes(input.properties.finish)) {
+      return { error: `${label} has an unknown finish.` };
+    }
+    finish = input.properties.finish;
+  }
+  return { properties: { finish } };
+}
+
+function validateArchitectureProperties(input, catalogEntry, label) {
+  const allowedPropertyKeys = new Set(["finish"]);
+  if (catalogEntry.allowsSwing) allowedPropertyKeys.add("swing");
+  if (catalogEntry.allowsHinge) allowedPropertyKeys.add("hinge");
+
+  let finish = catalogEntry.defaultFinish;
+  let swing = catalogEntry.allowsSwing ? "in" : null;
+  let hinge = catalogEntry.allowsHinge ? "start" : null;
+
+  if (input.properties !== undefined) {
+    if (!isPlainObject(input.properties)) return { error: `${label} has invalid properties.` };
+    const propertyKeys = Object.keys(input.properties);
+    if (propertyKeys.some((key) => !allowedPropertyKeys.has(key))) {
+      return { error: `${label} has unsupported properties.` };
+    }
+    if (input.properties.finish !== undefined) {
+      if (!FINISH_KEYS.includes(input.properties.finish)) {
+        return { error: `${label} has an unknown finish.` };
+      }
+      finish = input.properties.finish;
+    }
+    if (input.properties.swing !== undefined) {
+      if (input.properties.swing !== "in" && input.properties.swing !== "out") {
+        return { error: `${label} has an invalid swing direction.` };
+      }
+      swing = input.properties.swing;
+    }
+    if (input.properties.hinge !== undefined) {
+      if (input.properties.hinge !== "start" && input.properties.hinge !== "end") {
+        return { error: `${label} has an invalid hinge side.` };
+      }
+      hinge = input.properties.hinge;
+    }
+  }
+
+  const properties = { finish };
+  if (swing) properties.swing = swing;
+  if (hinge) properties.hinge = hinge;
+  return { properties };
+}
+
+function validateFurnitureItemGeometry(input, catalogEntry, label, room) {
+  const numericFields = ["x", "y", "width", "height", "rotation"];
+  for (const field of numericFields) {
+    if (typeof input[field] !== "number" || !Number.isFinite(input[field])) {
+      return { error: `${label} has an invalid ${field} value.` };
+    }
+  }
+
+  const minSize = FURNITURE_MIN_SIZE[room.unit];
+  const width = round(input.width);
+  const height = round(input.height);
+  if (width < minSize || height < minSize) {
+    return {
+      error: `${label} must be at least ${minSize} ${
+        room.unit === "m" ? "metres" : "feet"
+      } wide and deep.`,
+    };
+  }
+
+  if (input.rotation < 0 || input.rotation > 360) {
+    return { error: `${label} has an invalid rotation.` };
+  }
+
+  const rotation = round(input.rotation % 360);
+  const x = round(input.x);
+  const y = round(input.y);
+  const { halfWidth, halfHeight } = rotatedHalfExtents(width, height, rotation);
+
+  const fitsHorizontally =
+    x - halfWidth >= -CONTAINMENT_EPSILON &&
+    x + halfWidth <= room.width + CONTAINMENT_EPSILON;
+  const fitsVertically =
+    y - halfHeight >= -CONTAINMENT_EPSILON &&
+    y + halfHeight <= room.length + CONTAINMENT_EPSILON;
+
+  if (!fitsHorizontally || !fitsVertically) {
+    return { error: `${label} extends outside the room.` };
+  }
+
+  return { x, y, width, height, rotation };
+}
+
+function validateArchitectureItemGeometry(input, catalogEntry, label, room) {
+  const numericFields = ["x", "y", "width", "height", "rotation"];
+  for (const field of numericFields) {
+    if (typeof input[field] !== "number" || !Number.isFinite(input[field])) {
+      return { error: `${label} has an invalid ${field} value.` };
+    }
+  }
+
+  const wall = input.wall;
+  if (!ARCHITECTURE_WALLS.includes(wall)) {
+    return { error: `${label} has an invalid wall.` };
+  }
+
+  const minWidth = ARCHITECTURE_MIN_WIDTH[room.unit];
+  const width = round(input.width);
+  if (width < minWidth) {
+    return { error: `${label} must be at least ${minWidth} ${unitName(room.unit)} wide.` };
+  }
+
+  if (input.rotation < 0 || input.rotation > 360) {
+    return { error: `${label} has an invalid rotation.` };
+  }
+  const rotation = round(input.rotation % 360);
+  if (rotation !== ARCHITECTURE_WALL_ROTATION[wall]) {
+    return { error: `${label} must be rotated to match its wall.` };
+  }
+
+  const height = round(input.height);
+  const expectedHeight = architectureHeight(catalogEntry, width, room.unit);
+  if (height <= 0 || Math.abs(height - expectedHeight) > ARCHITECTURE_TOLERANCE) {
+    return { error: `${label} has an invalid height for its width.` };
+  }
+
+  const depth = wallDepth(wall, room);
+  if (height > depth + CONTAINMENT_EPSILON) {
+    return { error: `${label} extends outside the room.` };
+  }
+
+  const length = wallLength(wall, room);
+  const x = round(input.x);
+  const y = round(input.y);
+
+  let rawOffset;
+  if (wall === "top") rawOffset = x;
+  else if (wall === "right") rawOffset = y;
+  else if (wall === "bottom") rawOffset = room.width - x;
+  else rawOffset = room.length - y;
+
+  const offset = round(rawOffset);
+  const point = wallPoint(wall, offset, room);
+  if (
+    Math.abs(x - point.x) > CONTAINMENT_EPSILON ||
+    Math.abs(y - point.y) > CONTAINMENT_EPSILON
+  ) {
+    return { error: `${label} must sit on its wall.` };
+  }
+
+  const start = offset - width / 2;
+  const end = offset + width / 2;
+  if (start < -CONTAINMENT_EPSILON || end > length + CONTAINMENT_EPSILON) {
+    return { error: `${label} extends outside the wall.` };
+  }
+
+  return {
+    x: point.x,
+    y: point.y,
+    width,
+    height,
+    rotation,
+    wall,
+    span: { wall, start, end },
+  };
+}
+
+function validateLayerMetadata(input, catalogEntry, label) {
+  const meta = {};
+
+  if (input.label !== undefined) {
+    if (typeof input.label !== "string") {
+      return { error: `${label} has an invalid object name.` };
+    }
+    if (CONTROL_CHARS.test(input.label)) {
+      return { error: `${label} object name contains invalid characters.` };
+    }
+    const customLabel = normalizeText(input.label);
+    if (customLabel.length > 80) {
+      return { error: `${label} object name must be 80 characters or fewer.` };
+    }
+    if (customLabel && customLabel !== catalogEntry.name) {
+      meta.label = customLabel;
+    }
+  }
+
+  if (input.hidden !== undefined && typeof input.hidden !== "boolean") {
+    return { error: `${label} has an invalid hidden flag.` };
+  }
+  if (input.locked !== undefined && typeof input.locked !== "boolean") {
+    return { error: `${label} has an invalid locked flag.` };
+  }
+  if (input.hidden === true) meta.hidden = true;
+  if (input.locked === true) meta.locked = true;
+
+  return { meta };
+}
+
+function validateFurnitureItem(input, index, room, context) {
+  const label = `Furniture item ${index + 1}`;
+  if (!isPlainObject(input)) return { error: `${label} is invalid.` };
+
+  const catalogEntry =
+    typeof input.type === "string" && Object.hasOwn(FURNITURE_CATALOG, input.type)
+      ? FURNITURE_CATALOG[input.type]
+      : null;
+  const isArchitecture = catalogEntry?.kind === "architecture";
+
+  const allowedKeys = new Set([
+    "id",
+    "type",
+    "x",
+    "y",
+    "width",
+    "height",
+    "rotation",
+    "properties",
+    "label",
+    "hidden",
+    "locked",
+  ]);
+  if (isArchitecture) allowedKeys.add("wall");
+
+  const unknownKeys = Object.keys(input).filter((key) => !allowedKeys.has(key));
+  if (unknownKeys.length > 0) return { error: `${label} contains unsupported fields.` };
+
+  const id = typeof input.id === "string" ? input.id.trim() : "";
+  if (!FURNITURE_ID_PATTERN.test(id)) return { error: `${label} has an invalid identifier.` };
+  if (context.seenIds.has(id)) {
+    return { error: `${label} duplicates another furniture identifier.` };
+  }
+
+  if (!catalogEntry) return { error: `${label} has an unknown furniture type.` };
+
+  const metadataResult = validateLayerMetadata(input, catalogEntry, label);
+  if (metadataResult.error) return metadataResult;
+  const metadata = metadataResult.meta;
+
+  if (!isArchitecture) {
+    const geometry = validateFurnitureItemGeometry(input, catalogEntry, label, room);
+    if (geometry.error) return geometry;
+
+    const propertiesResult = validateFurnitureProperties(input, catalogEntry, label);
+    if (propertiesResult.error) return propertiesResult;
+
+    context.seenIds.add(id);
+    return {
+      value: {
+        id,
+        type: input.type,
+        name: catalogEntry.name,
+        ...metadata,
+        x: geometry.x,
+        y: geometry.y,
+        width: geometry.width,
+        height: geometry.height,
+        rotation: geometry.rotation,
+        properties: propertiesResult.properties,
+      },
+    };
+  }
+
+  const geometry = validateArchitectureItemGeometry(input, catalogEntry, label, room);
+  if (geometry.error) return geometry;
+
+  const propertiesResult = validateArchitectureProperties(input, catalogEntry, label);
+  if (propertiesResult.error) return propertiesResult;
+
+  const wallSpans = context.wallSpans.get(geometry.wall) ?? [];
+  const overlaps = wallSpans.some(
+    (span) =>
+      Math.min(span.end, geometry.span.end) - Math.max(span.start, geometry.span.start) >
+      SPAN_OVERLAP_EPSILON,
+  );
+  if (overlaps) {
+    return { error: `${label} overlaps another element on the same wall.` };
+  }
+  wallSpans.push({ start: geometry.span.start, end: geometry.span.end });
+  context.wallSpans.set(geometry.wall, wallSpans);
+  context.seenIds.add(id);
+
+  return {
+    value: {
+      id,
+      type: input.type,
+      name: catalogEntry.name,
+      ...metadata,
+      x: geometry.x,
+      y: geometry.y,
+      width: geometry.width,
+      height: geometry.height,
+      rotation: geometry.rotation,
+      wall: geometry.wall,
+      properties: propertiesResult.properties,
+    },
+  };
+}
+
+export function validateFurnitureList(input, room) {
+  if (!Array.isArray(input)) {
+    return { value: null, error: "Furniture must be a list." };
+  }
+  if (input.length > MAX_FURNITURE_ITEMS) {
+    return {
+      value: null,
+      error: `A room can hold up to ${MAX_FURNITURE_ITEMS} furniture items.`,
+    };
+  }
+
+  const context = { seenIds: new Set(), wallSpans: new Map() };
+  const items = [];
+
+  for (let index = 0; index < input.length; index += 1) {
+    const result = validateFurnitureItem(input[index], index, room, context);
+    if (result.error) return { value: null, error: result.error };
+    items.push(result.value);
+  }
+
+  return { value: items, error: null };
+}
