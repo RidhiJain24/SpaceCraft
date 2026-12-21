@@ -789,6 +789,8 @@ export default function VersionHistoryDialog({
               data-testid="version-history-retry"
               onClick={() => {
                 hasLoadedRef.current = false;
+                setListError("");
+                setLoading(true);
                 setRefreshTick((tick) => tick + 1);
               }}
               className={`${FP_BTN} h-8 rounded-lg px-3.5`}
@@ -851,6 +853,8 @@ export default function VersionHistoryDialog({
                   type="button"
                   onClick={() => {
                     hasLoadedRef.current = true;
+                    setListError("");
+                    setRefreshing(true);
                     setRefreshTick((tick) => tick + 1);
                   }}
                   className={`${FP_BTN_OUTLINE} h-8 rounded-lg px-3`}

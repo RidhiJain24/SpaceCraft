@@ -536,12 +536,12 @@ async function waitHistoryLoaded(page) {
       const dialog = document.querySelector('[data-testid="version-history-dialog"]');
       if (!dialog) return false;
       if (dialog.querySelector('[data-testid="version-history-loading"]')) return false;
+      if (dialog.querySelector('[data-testid="version-history-error"]')) return false;
       const countText = dialog.querySelector('[data-testid="version-count"]')?.textContent ?? "";
       if (/Loading saved versions|Refreshing/i.test(countText)) return false;
       return Boolean(
         dialog.querySelector('[data-testid="version-list"]') ||
-          dialog.querySelector('[data-testid="version-history-empty"]') ||
-          dialog.querySelector('[data-testid="version-history-error"]'),
+          dialog.querySelector('[data-testid="version-history-empty"]'),
       );
     },
     null,
@@ -822,8 +822,59 @@ async function startHeldPatch(page, planId, draftName, { inputTestId = "floor-pl
     );
     await owner.unroute(historyListMatcher, failFirstList);
     clearErrors(errorsByRole.owner); // expected 500 from the error-state test
-    await owner.locator('[data-testid="version-history-retry"]').click();
+
+    // Hold the retry GET so the click's immediate state transition is verified
+    // deterministically, before passing through to the real API.
+    let releaseRetryList;
+    const retryListGate = new Promise((resolve) => {
+      releaseRetryList = resolve;
+    });
+    let markRetryListRequested;
+    const retryListRequested = new Promise((resolve) => {
+      markRetryListRequested = resolve;
+    });
+    const holdRetryList = async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      markRetryListRequested();
+      await retryListGate;
+      await route.continue();
+    };
+    await owner.route(historyListMatcher, holdRetryList);
+
+    const retryClickState = await owner.evaluate(async () => {
+      document.querySelector('[data-testid="version-history-retry"]')?.click();
+      // React flushes the click update in a microtask, before passive effects run.
+      await Promise.resolve();
+      const dialog = document.querySelector('[data-testid="version-history-dialog"]');
+      return {
+        errorVisible: Boolean(dialog?.querySelector('[data-testid="version-history-error"]')),
+        loadingVisible: Boolean(dialog?.querySelector('[data-testid="version-history-loading"]')),
+        cardCount: dialog?.querySelectorAll('[data-testid^="version-card-"]').length ?? -1,
+      };
+    });
+    assert.equal(
+      retryClickState.errorVisible,
+      false,
+      "retry immediately clears the stale history error panel",
+    );
+    assert.equal(retryClickState.loadingVisible, true, "retry immediately shows loading");
+    assert.equal(retryClickState.cardCount, 0, "retry renders no cards before its request returns");
+
+    await retryListRequested;
+    const retryResponsePromise = owner.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === `/api/floor-plans/${planId}/versions` &&
+        response.request().method() === "GET",
+      { timeout: 15000 },
+    );
+    releaseRetryList();
+    const retryResponse = await retryResponsePromise;
+    assert.equal(retryResponse.status(), 200, "retry history request should succeed");
+    const retryBody = await retryResponse.json();
+    assert.equal(retryBody.total, 2, "retry response contains both persisted snapshots");
     await waitHistoryLoaded(owner);
+    await owner.unroute(historyListMatcher, holdRetryList);
+
     const initialCards = await owner.locator('[data-testid^="version-card-"]').count();
     assert.equal(initialCards, 2, "history dialog lists two snapshots after retry");
     const card1Text = norm(
