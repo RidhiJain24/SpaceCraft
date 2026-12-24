@@ -47,11 +47,20 @@ function parseNodeEnv(value) {
   return normalized;
 }
 
-function parseSameSite(value) {
+function parseSameSite(value, { isProduction }) {
   const normalized =
-    typeof value === "string" && value.trim() ? value.trim().toLowerCase() : "lax";
+    typeof value === "string" && value.trim()
+      ? value.trim().toLowerCase()
+      : isProduction
+        ? "none"
+        : "lax";
   if (!SAME_SITE_VALUES.includes(normalized)) {
     throw new Error(`COOKIE_SAMESITE must be one of: ${SAME_SITE_VALUES.join(", ")}.`);
+  }
+  if (isProduction && normalized !== "none") {
+    throw new Error(
+      'COOKIE_SAMESITE must be "none" when NODE_ENV=production so cross-site HTTPS CSRF and session cookies are sent.',
+    );
   }
   return normalized;
 }
@@ -182,7 +191,7 @@ if (PLACEHOLDER_SECRET_PATTERN.test(jwtSecret)) {
   );
 }
 
-const cookieSameSite = parseSameSite(process.env.COOKIE_SAMESITE);
+const cookieSameSite = parseSameSite(process.env.COOKIE_SAMESITE, { isProduction });
 const configuredCookieSecure = parseStrictBoolean(
   "COOKIE_SECURE",
   process.env.COOKIE_SECURE,

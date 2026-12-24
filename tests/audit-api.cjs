@@ -10,11 +10,17 @@
  */
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const fs = require("node:fs/promises");
+const net = require("node:net");
+const crypto = require("node:crypto");
+const { spawn } = require("node:child_process");
 const mongoose = require(path.join(__dirname, "../backend/node_modules/mongoose"));
 
 const BASE = process.env.API_BASE_URL || "http://127.0.0.1:5000";
 const ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
 const MONGO_URI = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/spacecraft";
+const PRODUCTION_FRONTEND_ORIGIN = "https://spacecraft-frontend.onrender.com";
+const PRODUCTION_API_ORIGIN = "https://spacecraft-dmy4.onrender.com";
 const SUFFIX = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 const EMAIL_PREFIX = `audit-it-${SUFFIX}`;
 const PASSWORD = "Passw0rd!123";
@@ -103,6 +109,188 @@ async function register(session, name, prefix) {
   return session;
 }
 
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close((error) => (error ? reject(error) : resolve(port)));
+    });
+  });
+}
+
+function productionEnv(port, overrides = {}) {
+  const env = {
+    ...process.env,
+    ...overrides,
+    NODE_ENV: "production",
+    PORT: String(port),
+    MONGODB_URI: MONGO_URI,
+    CLIENT_ORIGIN: PRODUCTION_FRONTEND_ORIGIN,
+    JWT_SECRET: crypto.randomBytes(32).toString("hex"),
+    TRUST_PROXY: "1",
+  };
+  if (!("COOKIE_SAMESITE" in overrides)) delete env.COOKIE_SAMESITE;
+  if (!("COOKIE_SECURE" in overrides)) delete env.COOKIE_SECURE;
+  delete env.DOTENV_CONFIG_PATH;
+  return env;
+}
+
+async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    }, 3000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    child.kill();
+  });
+}
+
+async function withProductionServer(callback) {
+  const port = await getFreePort();
+  const child = spawn(process.execPath, [path.join(__dirname, "../backend/src/server.js")], {
+    cwd: __dirname,
+    env: productionEnv(port),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk.toString();
+  });
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const deadline = Date.now() + 10000;
+    let ready = false;
+    let lastError = null;
+    while (Date.now() < deadline) {
+      if (child.exitCode !== null) {
+        throw new Error(`production API exited early (${child.exitCode})\n${stdout}\n${stderr}`);
+      }
+      try {
+        const response = await fetch(`${base}/api/health`);
+        await response.text();
+        if (response.status === 200) {
+          ready = true;
+          break;
+        }
+        lastError = new Error(`health returned ${response.status}`);
+      } catch (error) {
+        lastError = error;
+      }
+      await delay(100);
+    }
+    if (!ready) {
+      throw new Error(
+        `production API did not become healthy: ${lastError?.message}\n${stdout}\n${stderr}`,
+      );
+    }
+    return await callback(base);
+  } finally {
+    await stopChild(child);
+  }
+}
+
+async function assertProductionSameSiteRejected() {
+  const port = await getFreePort();
+  const child = spawn(process.execPath, [path.join(__dirname, "../backend/src/server.js")], {
+    cwd: __dirname,
+    env: productionEnv(port, { COOKIE_SAMESITE: "lax" }),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => {
+    output += chunk.toString();
+  });
+  child.stderr.on("data", (chunk) => {
+    output += chunk.toString();
+  });
+  const result = await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolve({ code: null, timedOut: true });
+    }, 5000);
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      resolve({ code, timedOut: false });
+    });
+  });
+  assert.equal(result.timedOut, false, `production API should reject SameSite=Lax\n${output}`);
+  assert.notEqual(result.code, 0);
+  assert.match(output, /COOKIE_SAMESITE must be "none" when NODE_ENV=production/);
+}
+
+async function verifyFrontendAuthRequests() {
+  const sourcePath = path.join(__dirname, "../frontend/src/lib/api.js");
+  const source = await fs.readFile(sourcePath, "utf8");
+  assert.match(source, /import\.meta\.env\.VITE_API_BASE_URL/);
+  const instrumented = source.replace(
+    "import.meta.env.VITE_API_BASE_URL",
+    JSON.stringify(PRODUCTION_API_ORIGIN),
+  );
+  assert.notEqual(instrumented, source);
+  const moduleUrl = `data:text/javascript;base64,${Buffer.from(instrumented, "utf8").toString("base64")}`;
+  const { authApi } = await import(moduleUrl);
+
+  const token = "c".repeat(64);
+  const calls = [];
+  const originalFetch = global.fetch;
+  global.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    if (calls.length === 1) {
+      return new Response(JSON.stringify({ csrfToken: token }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(
+      JSON.stringify({
+        status: "ok",
+        user: { id: "frontend-user", email: "frontend@example.test" },
+      }),
+      { status: 201, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  try {
+    const result = await authApi.register({
+      name: "Frontend Credentials",
+      email: "frontend@example.test",
+      password: PASSWORD,
+    });
+    assert.equal(result.user.email, "frontend@example.test");
+  } finally {
+    global.fetch = originalFetch;
+  }
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, `${PRODUCTION_API_ORIGIN}/api/auth/csrf`);
+  assert.equal(calls[0].options.method, "GET");
+  assert.equal(calls[0].options.credentials, "include");
+  assert.equal(calls[1].url, `${PRODUCTION_API_ORIGIN}/api/auth/register`);
+  assert.equal(calls[1].options.method, "POST");
+  assert.equal(calls[1].options.credentials, "include");
+  assert.equal(calls[1].options.headers.Accept, "application/json");
+  assert.equal(calls[1].options.headers["Content-Type"], "application/json");
+  assert.equal(calls[1].options.headers["X-CSRF-Token"], token);
+  assert.notEqual(
+    new URL(calls[1].url).origin,
+    PRODUCTION_FRONTEND_ORIGIN,
+    "production registration must be exercised cross-origin",
+  );
+}
+
 const ROOM_POLYGON = [
   { x: 0, y: 0 },
   { x: 4, y: 0 },
@@ -156,6 +344,121 @@ async function main() {
   assert.equal(allowedOrigin.headers.get("access-control-allow-credentials"), "true");
   await allowedOrigin.text();
   pass("security headers and strict CORS origin handling");
+
+  await verifyFrontendAuthRequests();
+  pass("frontend CSRF bootstrap and registration send credentials and matching token cross-origin");
+
+  await assertProductionSameSiteRejected();
+  await withProductionServer(async (productionBase) => {
+    const csrfResponse = await fetch(`${productionBase}/api/auth/csrf`, {
+      headers: { Origin: PRODUCTION_FRONTEND_ORIGIN, Accept: "application/json" },
+    });
+    const csrfBody = await csrfResponse.json();
+    assert.equal(csrfResponse.status, 200, JSON.stringify(csrfBody));
+    assert.equal(csrfResponse.headers.get("access-control-allow-origin"), PRODUCTION_FRONTEND_ORIGIN);
+    assert.equal(csrfResponse.headers.get("access-control-allow-credentials"), "true");
+    assert.equal(csrfResponse.headers.get("x-content-type-options"), "nosniff");
+
+    const csrfCookieLine = csrfResponse.headers
+      .getSetCookie()
+      .find((line) => line.startsWith("spacecraft_csrf="));
+    assert.ok(csrfCookieLine, "production CSRF cookie must be issued");
+    assert.match(csrfCookieLine, /;\s*Path=\//i);
+    assert.match(csrfCookieLine, /;\s*SameSite=None/i);
+    assert.match(csrfCookieLine, /;\s*Secure(?:;|$)/i);
+    assert.equal(/;\s*Domain=/i.test(csrfCookieLine), false, "CSRF cookie must stay host-only");
+    assert.equal(/;\s*HttpOnly(?:;|$)/i.test(csrfCookieLine), false);
+    const csrfCookieValue = csrfCookieLine.slice("spacecraft_csrf=".length).split(";")[0];
+    assert.equal(csrfCookieValue, csrfBody.csrfToken);
+
+    const preflight = await fetch(`${productionBase}/api/auth/register`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: PRODUCTION_FRONTEND_ORIGIN,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type,x-csrf-token",
+      },
+    });
+    await preflight.text();
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), PRODUCTION_FRONTEND_ORIGIN);
+    assert.equal(preflight.headers.get("access-control-allow-credentials"), "true");
+    assert.match(preflight.headers.get("access-control-allow-methods") || "", /\bPOST\b/);
+    assert.match(preflight.headers.get("access-control-allow-headers") || "", /X-CSRF-Token/i);
+
+    const deniedPreflight = await fetch(`${productionBase}/api/auth/register`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://evil.example",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type,x-csrf-token",
+      },
+    });
+    await deniedPreflight.text();
+    assert.equal(deniedPreflight.headers.get("access-control-allow-origin"), null);
+    assert.equal(deniedPreflight.headers.get("access-control-allow-credentials"), null);
+    pass("production issues host-only SameSite=None Secure cookies with strict credentialed CORS");
+
+    const registrationPath = `${productionBase}/api/auth/register`;
+    const email = `${EMAIL_PREFIX}-prod-render@example.test`;
+    const registrationBody = { name: "Audit Production", email, password: PASSWORD };
+    const rejectedAttempts = [
+      {},
+      { Cookie: `spacecraft_csrf=${csrfCookieValue}` },
+      {
+        Cookie: `spacecraft_csrf=${csrfCookieValue}`,
+        "X-CSRF-Token": "not-a-valid-token",
+      },
+      {
+        Cookie: `spacecraft_csrf=${csrfCookieValue}`,
+        "X-CSRF-Token": "b".repeat(64),
+      },
+    ];
+    for (const extraHeaders of rejectedAttempts) {
+      const rejected = await fetch(registrationPath, {
+        method: "POST",
+        headers: {
+          Origin: PRODUCTION_FRONTEND_ORIGIN,
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          ...extraHeaders,
+        },
+        body: JSON.stringify(registrationBody),
+      });
+      const rejectedBody = await rejected.json();
+      assert.equal(rejected.status, 403, JSON.stringify(rejectedBody));
+      assert.equal(rejectedBody.code, "CSRF_INVALID");
+    }
+
+    const registerResponse = await fetch(registrationPath, {
+      method: "POST",
+      headers: {
+        Origin: PRODUCTION_FRONTEND_ORIGIN,
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        Cookie: `spacecraft_csrf=${csrfCookieValue}`,
+        "X-CSRF-Token": csrfBody.csrfToken,
+      },
+      body: JSON.stringify(registrationBody),
+    });
+    const registerBody = await registerResponse.json();
+    assert.equal(registerResponse.status, 201, JSON.stringify(registerBody));
+    assert.equal(registerResponse.headers.get("access-control-allow-origin"), PRODUCTION_FRONTEND_ORIGIN);
+    assert.equal(registerResponse.headers.get("access-control-allow-credentials"), "true");
+    createdUserIds.push(registerBody.user.id);
+
+    const setCookieLines = registerResponse.headers.getSetCookie();
+    const sessionCookieLine = setCookieLines.find((line) =>
+      line.startsWith("spacecraft_session="),
+    );
+    assert.ok(sessionCookieLine, "production registration must issue a session cookie");
+    assert.match(sessionCookieLine, /;\s*Path=\//i);
+    assert.match(sessionCookieLine, /;\s*HttpOnly/i);
+    assert.match(sessionCookieLine, /;\s*SameSite=None/i);
+    assert.match(sessionCookieLine, /;\s*Secure(?:;|$)/i);
+    assert.equal(/;\s*Domain=/i.test(sessionCookieLine), false, "session cookie must stay host-only");
+    pass("production registration rejects missing or mismatched CSRF and succeeds with matching cookie/header");
+  });
 
   const anon = makeSession();
   let response = await anon.request("POST", "/api/auth/login", {

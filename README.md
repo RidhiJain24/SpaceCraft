@@ -191,8 +191,10 @@ Actions workflow):
   It writes `tests/versions-e2e.last-run.json` and `tests/**/*.png` screenshots (ignored
   by git).
 
-- `node tests/audit-api.cjs` - final audit REST regression suite (10 checks) covering
-  security headers and CORS origin handling, CSRF and unauthenticated route rejection,
+- `node tests/audit-api.cjs` - final audit REST regression suite (13 checks) covering
+  security headers and CORS origin handling, frontend cross-origin CSRF credentials/token
+  bootstrap, production host-only `SameSite=None; Secure` cookie and CORS behavior,
+  matching/missing/invalid CSRF registration handling, unauthenticated route rejection,
   malformed/oversized payloads, cookie flags, tampered sessions, cross-user IDOR checks,
   login and model-upload rate limits, and logout cleanup. Creates and removes
   `audit-it-*@example.test` data.
@@ -222,7 +224,8 @@ service container and an ephemeral `spacecraft_ci` database.
 
 Backend configuration lives in `backend/.env` (see `backend/.env.example`). Never commit the
 real `.env`. With `NODE_ENV=production`, startup requires `JWT_SECRET`, `MONGODB_URI`, and
-`CLIENT_ORIGIN` (which must use `https://`), and rejects `COOKIE_SECURE=false`.
+`CLIENT_ORIGIN` (which must use `https://`), requires `COOKIE_SAMESITE=none` (the
+production default) so cross-site cookies work over HTTPS, and rejects `COOKIE_SECURE=false`.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -233,7 +236,7 @@ real `.env`. With `NODE_ENV=production`, startup requires `JWT_SECRET`, `MONGODB
 | `TRUST_PROXY` | `false` | Express `trust proxy` hop count used to derive `req.ip` for rate limiting. Set to an integer `1`–`20` when behind that many trusted reverse proxies (usually `1` on a PaaS); keep `false` when the API is directly exposed |
 | `JWT_SECRET` | *(required)* | Session signing secret, minimum 32 characters. Short values and example/placeholder patterns are rejected at startup |
 | `JWT_EXPIRES_IN` | `7d` | Session lifetime |
-| `COOKIE_SAMESITE` | `lax` | Cookie SameSite policy (`lax`, `strict`, or `none`); invalid values abort startup |
+| `COOKIE_SAMESITE` | `none` in production, `lax` in development | Cookie SameSite policy (`lax`, `strict`, or `none`); invalid values abort startup. Production requires `none` (for cross-site HTTPS CSRF and session cookies) |
 | `COOKIE_SECURE` | `true` in production | Secure cookie flag; forced on for `SameSite=None`; `false` is rejected when `NODE_ENV=production` |
 | `MODEL_UPLOAD_MAX_MB` | `25` | Maximum size of one uploaded model file, in megabytes |
 | `MODEL_MAX_PER_USER` | `20` | Maximum models per user (`0` disables the count cap) |
@@ -274,11 +277,13 @@ Cookie, CORS, and Socket.IO consistency:
   httpOnly session cookie (`withCredentials: true`). When the frontend and API are on
   different origins, the client derives the Socket.IO URL from `VITE_API_BASE_URL` and the
   API host must allow WebSocket upgrades on `/socket.io`.
-- Use `COOKIE_SAMESITE=lax` (default) for same-site deployments: the same origin, or a
-  frontend and API hosted on subdomains of the same registrable domain. Use
-  `COOKIE_SAMESITE=none` (HTTPS only, `COOKIE_SECURE` forced on) when the sites differ, but
-  browsers may block cross-site cookies in privacy modes, so same-site custom domains or a
-  same-origin proxy are safer for production.
+- Auth, session-hint, and CSRF cookies are host-only (never set a broad `Domain`, such as
+  `.onrender.com`), use `Path=/`, and are `SameSite=None; Secure` in production. Development
+  defaults to `SameSite=Lax`, which matches the localhost Vite proxy and HTTP development.
+- `COOKIE_SAMESITE=none` requires HTTPS (`COOKIE_SECURE` is forced on). Browsers may still
+  block third-party cookies in privacy modes, so same-site custom domains or a same-origin
+  proxy remain the most resilient production topology, but cross-site HTTPS services such as
+  separate `*.onrender.com` frontend and API hosts need `SameSite=None; Secure`.
 
 ## Deployment
 
@@ -320,11 +325,7 @@ single long-lived API web service, with the database and model files kept off th
    `MODEL_STORAGE_DRIVER=s3` with the bucket/region/endpoint/keys. For Cloudflare R2, use
    region `auto` and the account's S3 endpoint. Set `MODEL_STORAGE_DRIVER=local` only if the
    host provides a persistent disk mounted at `MODEL_STORAGE_LOCAL_DIR`.
-5. **Custom domains:** prefer subdomains of one registrable domain such as
-   `https://app.example.com` and `https://api.example.com`. That keeps cookies same-site
-   with `COOKIE_SAMESITE=lax`. If the frontend and API are on different sites, use
-   `COOKIE_SAMESITE=none` and HTTPS; some browsers restrict third-party cookies, so a
-   same-site layout or a same-origin reverse proxy is more reliable.
+5. **Custom domains:** if possible, serve both the frontend and API from one origin (same-origin reverse proxy) because some browsers restrict third-party cookies. Separate services such as `*.onrender.com` or `https://app.example.com` + `https://api.example.com` use `SameSite=None; Secure` cookies, which requires HTTPS (`COOKIE_SAMESITE=none` is required in production). Same-site custom domains remain less exposed to third-party cookie restrictions than completely different registrable domains.
 
 Production environment checklist:
 
@@ -336,11 +337,16 @@ Production environment checklist:
 | Backend | `CLIENT_ORIGIN` | Exact frontend HTTPS origin, e.g. `https://app.example.com` (no path) |
 | Backend | `JWT_SECRET` | Random value of at least 32 characters, stored as a secret (never reuse the example) |
 | Backend | `COOKIE_SECURE` | Omit (defaults to `true`) or set `true`; `false` is rejected |
-| Backend | `COOKIE_SAMESITE` | `lax` for same-site custom domains; `none` only for genuinely cross-site HTTPS deployments |
+| Backend | `COOKIE_SAMESITE` | `none` (also the production default; `lax`/`strict` are rejected in production) |
 | Backend | `TRUST_PROXY` | `1` behind one PaaS/reverse-proxy hop (verify the hop count); `false` if directly exposed |
 | Backend | `MODEL_STORAGE_DRIVER` + S3 vars | `s3` plus `MODEL_S3_BUCKET`, `MODEL_S3_REGION`, optional endpoint/prefix, and either a paired key set or the host's workload credential chain |
-| Frontend build | `VITE_API_BASE_URL` | HTTPS API URL baked into the bundle; rebuild whenever it changes |
+| Frontend build | `VITE_API_BASE_URL` | HTTPS API URL baked into the bundle (for Render: `https://spacecraft-dmy4.onrender.com`); rebuild whenever it changes |
 | Frontend build | `VITE_API_PROXY_TARGET` | Leave unset in production builds; it is only for the local Vite dev proxy |
+
+For separate Render services, set the backend `CLIENT_ORIGIN` to the exact frontend origin
+(for example `https://spacecraft-frontend.onrender.com`) and build the frontend with
+`VITE_API_BASE_URL=https://spacecraft-dmy4.onrender.com`. The API then allows that exact
+origin with credentials enabled and serves host-only `SameSite=None; Secure` cookies.
 
 Same-origin alternative: if your frontend host or reverse proxy can route both `/api/*`
 and `/socket.io/*` (including WebSocket upgrades) to the API, leave `VITE_API_BASE_URL`
@@ -374,7 +380,7 @@ production frontend build, and a temporary `playwright-core` install with the ru
 Chrome. A random `JWT_SECRET` is generated per run and masked before being passed to the
 server. The workflow starts the API and Vite dev server against the isolated
 `spacecraft_ci` database, waits for both health checks, and runs all five suites
-(10 + 31 + 17 + 38 + 18 = 114 checks). On failure it prints server logs and uploads test
+(13 + 31 + 17 + 38 + 18 = 117 checks). On failure it prints server logs and uploads test
 screenshots/run reports as workflow artifacts. The workflow is configured in the repository
 and has not run on GitHub during local preparation.
 
