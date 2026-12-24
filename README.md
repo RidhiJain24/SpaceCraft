@@ -94,7 +94,10 @@ Browser (React 19 SPA)
   `VITE_API_BASE_URL` when set, otherwise the same origin.
 - **Backend**: Express 5 HTTP API and a Socket.IO server attached to the same HTTP server.
   Authentication uses a signed JWT in an httpOnly cookie plus a double-submit CSRF token
-  for mutations. Socket.IO joins are re-authenticated and role-checked server-side.
+  for mutations. On startup the frontend verifies the session through a credentialed
+  `GET /api/auth/me` request, so session restoration works across separate frontend/API
+  origins without exposing tokens or relying on a JavaScript-readable cookie. Socket.IO joins
+  are re-authenticated and role-checked server-side.
 - **Data**: MongoDB stores users, designs, floor plans, floor-plan versions, collaboration
   invitations and custom model metadata. Model bytes are stored privately on the local
   filesystem (`backend/storage/models` by default) or in S3-compatible object storage; only
@@ -171,9 +174,10 @@ Actions workflow):
 - `node tests/collaboration-api.cjs` — REST + Socket.IO collaboration suite (31 checks).
   Creates and removes its own throwaway `collab-it-*@example.test` data. Optional
   overrides: `API_BASE_URL`, `CLIENT_ORIGIN`, `MONGODB_URI`.
-- `node tests/collaboration-e2e.cjs` - Playwright multi-context browser suite (38 checks)
+- `node tests/collaboration-e2e.cjs` - Playwright multi-context browser suite (41 checks)
   covering roles, invitations, presence, live sync, conflict handling, reconnect catch-up,
-  member removal, ownership transfer, deletion, and mobile layouts. Requires Chrome and
+  member removal, ownership transfer, deletion, mobile layouts, logout/login, refresh
+  session restoration, and unauthenticated/expired-session redirects. Requires Chrome and
   `playwright-core` (`PLAYWRIGHT_CORE_PATH` or installed under `frontend/node_modules`).
   Optional overrides: `E2E_BASE_URL`, `API_BASE_URL`, `CHROME_PATH`, `MONGODB_URI`.
   It writes `tests/collaboration-e2e.last-run.json` and `tests/**/*.png` screenshots
@@ -193,11 +197,11 @@ Actions workflow):
 
 - `node tests/audit-api.cjs` - final audit REST regression suite (13 checks) covering
   security headers and CORS origin handling, frontend cross-origin CSRF credentials/token
-  bootstrap, production host-only `SameSite=None; Secure` cookie and CORS behavior,
-  matching/missing/invalid CSRF registration handling, unauthenticated route rejection,
-  malformed/oversized payloads, cookie flags, tampered sessions, cross-user IDOR checks,
-  login and model-upload rate limits, and logout cleanup. Creates and removes
-  `audit-it-*@example.test` data.
+  bootstrap and credentialed `/api/auth/me` session restore, production host-only
+  `SameSite=None; Secure` cookie and CORS behavior, matching/missing/invalid CSRF
+  registration handling, unauthenticated route rejection, malformed/oversized payloads,
+  cookie flags, tampered sessions, cross-user IDOR checks, login and model-upload rate
+  limits, and logout cleanup. Creates and removes `audit-it-*@example.test` data.
 
 All suites use throwaway `@example.test` accounts and clean up only their own test records.
 Test screenshots and `*.last-run.json` files are local artifacts and are gitignored.
@@ -380,7 +384,7 @@ production frontend build, and a temporary `playwright-core` install with the ru
 Chrome. A random `JWT_SECRET` is generated per run and masked before being passed to the
 server. The workflow starts the API and Vite dev server against the isolated
 `spacecraft_ci` database, waits for both health checks, and runs all five suites
-(13 + 31 + 17 + 38 + 18 = 117 checks). On failure it prints server logs and uploads test
+(13 + 31 + 17 + 41 + 18 = 120 checks). On failure it prints server logs and uploads test
 screenshots/run reports as workflow artifacts. The workflow is configured in the repository
 and has not run on GitHub during local preparation.
 

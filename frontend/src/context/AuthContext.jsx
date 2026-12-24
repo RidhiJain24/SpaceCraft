@@ -13,12 +13,6 @@ import { authApi } from "../lib/api";
 
 const AuthContext = createContext(null);
 
-function hasSessionHint() {
-  return document.cookie
-    .split(";")
-    .some((part) => part.trim() === "spacecraft_studio_hint=1");
-}
-
 export function AuthProvider({ children }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -27,12 +21,8 @@ export function AuthProvider({ children }) {
   const [status, setStatus] = useState("loading");
 
   useEffect(() => {
-    if (!hasSessionHint()) {
-      setUser(null);
-      setStatus("unauthenticated");
-      return undefined;
-    }
-
+    // Verify the HttpOnly session cookie with the API on startup. A JS-readable
+    // hint cookie cannot work when the frontend and API have separate origins.
     let active = true;
 
     authApi

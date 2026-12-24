@@ -15,7 +15,7 @@
  * - Live member removal and ownership transfer
  * - Mobile responsiveness for list, workspace, share dialog and navigation
  * - Live floor-plan deletion notifies collaborators
- * - Logout/login auth regression
+ * - Logout/login auth regression, refresh session restoration, unauthenticated redirects
  *
  * Requirements: API server and frontend dev server running, Chrome installed,
  * and `playwright-core` available (resolved from PLAYWRIGHT_CORE_PATH,
@@ -592,6 +592,72 @@ async function roomRowHasText(page, roomId, text, timeout = 12000) {
     await outsider.waitForSelector('[data-testid="floor-plans-empty"]');
     await waitRealtime(outsider);
     pass("auth regression: logout and sign-in through the UI works for a fresh account");
+
+    // Refresh/session restoration must rely on the HttpOnly session cookie.
+    // Removing the JS-readable hint cookie simulates the production split origin.
+    const restoredCookies = await outsider.context().cookies(BASE);
+    assert.ok(
+      restoredCookies.some((cookie) => cookie.name === "spacecraft_session" && cookie.httpOnly),
+      "HttpOnly session cookie must remain present",
+    );
+    await outsider.evaluate(() => {
+      document.cookie = "spacecraft_studio_hint=; Max-Age=0; Path=/";
+    });
+    const visibleAfterHintRemoval = await outsider.evaluate(() => document.cookie);
+    assert.equal(visibleAfterHintRemoval.includes("spacecraft_studio_hint"), false);
+    assert.equal(visibleAfterHintRemoval.includes("spacecraft_session"), false);
+    const restoreMeStatuses = [];
+    const onRestoreResponse = (response) => {
+      if (response.url().includes("/api/auth/me")) restoreMeStatuses.push(response.status());
+    };
+    outsider.on("response", onRestoreResponse);
+    await outsider.reload({ waitUntil: "domcontentloaded" });
+    await outsider.waitForSelector('[data-testid="floor-plans-empty"]');
+    await waitRealtime(outsider);
+    outsider.off("response", onRestoreResponse);
+    assert.equal(new URL(outsider.url()).pathname, "/floor-plans");
+    assert.ok(
+      restoreMeStatuses.includes(200),
+      `refresh must verify the session via /api/auth/me, got ${restoreMeStatuses.join(",")}`,
+    );
+    pass("refresh restores the session from the HttpOnly cookie without a readable hint cookie");
+
+    const anonymousSession = await makePage("anonymous");
+    const anonymousPage = anonymousSession.page;
+    const anonymousMeStatuses = [];
+    anonymousPage.on("response", (response) => {
+      if (response.url().includes("/api/auth/me")) anonymousMeStatuses.push(response.status());
+    });
+    await anonymousPage.goto(BASE + "/dashboard", { waitUntil: "domcontentloaded" });
+    await anonymousPage.waitForURL("**/login");
+    await anonymousPage.locator('form[aria-label="Sign in"]').waitFor();
+    assert.equal(new URL(anonymousPage.url()).pathname, "/login");
+    assert.ok(
+      anonymousMeStatuses.includes(401),
+      "unauthenticated startup must verify the session through /api/auth/me",
+    );
+    pass("unauthenticated visitors are redirected from protected pages to sign-in");
+
+    const expiredSession = await makePage("expired");
+    const expiredPage = expiredSession.page;
+    await expiredSession.context.addCookies([
+      { name: "spacecraft_session", value: "invalid.session.token", url: BASE },
+    ]);
+    const expiredMeStatuses = [];
+    expiredPage.on("response", (response) => {
+      if (response.url().includes("/api/auth/me")) expiredMeStatuses.push(response.status());
+    });
+    await expiredPage.goto(BASE + "/dashboard", { waitUntil: "domcontentloaded" });
+    await expiredPage.waitForURL("**/login");
+    await expiredPage.locator('form[aria-label="Sign in"]').waitFor();
+    assert.ok(expiredMeStatuses.includes(401));
+    const cookiesAfterInvalid = await expiredSession.context.cookies(BASE);
+    assert.equal(
+      cookiesAfterInvalid.some((cookie) => cookie.name === "spacecraft_session"),
+      false,
+      "API must clear an invalid session cookie",
+    );
+    pass("expired or invalid sessions redirect to sign-in and clear the invalid cookie");
 
     // -----------------------------------------------------------------------
     // 3. Editor live invitation badge -> list isolation -> accept
@@ -1426,7 +1492,10 @@ async function roomRowHasText(page, roomId, text, timeout = 12000) {
       allow: [/WebGL/i, /ERR_INTERNET_DISCONNECTED/i, /WebSocket/i, /net::ERR_FAILED/i],
     });
     assertClean(errorsByRole.viewer, "viewer", { allow: [/WebGL/i] });
-    assertClean(errorsByRole.outsider, "outsider");
+    const auth401 = /Failed to load resource: the server responded with a status of 401/i;
+    assertClean(errorsByRole.outsider, "outsider", { allow: [auth401] });
+    assertClean(errorsByRole.anonymous, "anonymous", { allow: [auth401] });
+    assertClean(errorsByRole.expired, "expired", { allow: [auth401] });
     pass("no unexpected browser console or page errors across all contexts");
 
     // Persist a small run artifact for verification.

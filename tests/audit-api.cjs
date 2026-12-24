@@ -255,12 +255,21 @@ async function verifyFrontendAuthRequests() {
         headers: { "Content-Type": "application/json" },
       });
     }
+    if (calls.length === 2) {
+      return new Response(
+        JSON.stringify({
+          status: "ok",
+          user: { id: "frontend-user", email: "frontend@example.test" },
+        }),
+        { status: 201, headers: { "Content-Type": "application/json" } },
+      );
+    }
     return new Response(
       JSON.stringify({
         status: "ok",
         user: { id: "frontend-user", email: "frontend@example.test" },
       }),
-      { status: 201, headers: { "Content-Type": "application/json" } },
+      { status: 200, headers: { "Content-Type": "application/json" } },
     );
   };
   try {
@@ -270,11 +279,13 @@ async function verifyFrontendAuthRequests() {
       password: PASSWORD,
     });
     assert.equal(result.user.email, "frontend@example.test");
+    const restored = await authApi.me();
+    assert.equal(restored.user.email, "frontend@example.test");
   } finally {
     global.fetch = originalFetch;
   }
 
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   assert.equal(calls[0].url, `${PRODUCTION_API_ORIGIN}/api/auth/csrf`);
   assert.equal(calls[0].options.method, "GET");
   assert.equal(calls[0].options.credentials, "include");
@@ -284,10 +295,20 @@ async function verifyFrontendAuthRequests() {
   assert.equal(calls[1].options.headers.Accept, "application/json");
   assert.equal(calls[1].options.headers["Content-Type"], "application/json");
   assert.equal(calls[1].options.headers["X-CSRF-Token"], token);
+  assert.equal(calls[2].url, `${PRODUCTION_API_ORIGIN}/api/auth/me`);
+  assert.equal(calls[2].options.method, "GET");
+  assert.equal(calls[2].options.credentials, "include");
+  assert.equal(calls[2].options.headers.Accept, "application/json");
+  assert.equal(calls[2].options.headers["X-CSRF-Token"], undefined);
   assert.notEqual(
     new URL(calls[1].url).origin,
     PRODUCTION_FRONTEND_ORIGIN,
     "production registration must be exercised cross-origin",
+  );
+  assert.notEqual(
+    new URL(calls[2].url).origin,
+    PRODUCTION_FRONTEND_ORIGIN,
+    "production session restoration must be exercised cross-origin",
   );
 }
 
@@ -346,7 +367,7 @@ async function main() {
   pass("security headers and strict CORS origin handling");
 
   await verifyFrontendAuthRequests();
-  pass("frontend CSRF bootstrap and registration send credentials and matching token cross-origin");
+  pass("frontend CSRF bootstrap, registration and session restore use cross-origin credentials and matching tokens");
 
   await assertProductionSameSiteRejected();
   await withProductionServer(async (productionBase) => {
@@ -457,7 +478,30 @@ async function main() {
     assert.match(sessionCookieLine, /;\s*SameSite=None/i);
     assert.match(sessionCookieLine, /;\s*Secure(?:;|$)/i);
     assert.equal(/;\s*Domain=/i.test(sessionCookieLine), false, "session cookie must stay host-only");
-    pass("production registration rejects missing or mismatched CSRF and succeeds with matching cookie/header");
+    const sessionCookieValue = sessionCookieLine
+      .slice("spacecraft_session=".length)
+      .split(";")[0];
+
+    const meResponse = await fetch(`${productionBase}/api/auth/me`, {
+      headers: {
+        Origin: PRODUCTION_FRONTEND_ORIGIN,
+        Accept: "application/json",
+        Cookie: `spacecraft_session=${sessionCookieValue}`,
+      },
+    });
+    const meBody = await meResponse.json();
+    assert.equal(meResponse.status, 200, JSON.stringify(meBody));
+    assert.equal(meBody.user.email, email);
+    assert.equal(meResponse.headers.get("access-control-allow-origin"), PRODUCTION_FRONTEND_ORIGIN);
+    assert.equal(meResponse.headers.get("access-control-allow-credentials"), "true");
+
+    const anonymousMe = await fetch(`${productionBase}/api/auth/me`, {
+      headers: { Origin: PRODUCTION_FRONTEND_ORIGIN, Accept: "application/json" },
+    });
+    const anonymousMeBody = await anonymousMe.json();
+    assert.equal(anonymousMe.status, 401);
+    assert.equal(anonymousMeBody.code, "UNAUTHENTICATED");
+    pass("production registration rejects missing or mismatched CSRF and session restore works with matching cookie/header");
   });
 
   const anon = makeSession();
