@@ -12,6 +12,9 @@ const app = createApp();
 const server = app.listen(env.port, () => {
   console.log(`[server] SpaceCraft API listening on http://localhost:${env.port} (${env.nodeEnv})`);
   console.log(`[server] Health check: http://localhost:${env.port}/api/health`);
+  if (env.serveFrontend) {
+    console.log(`[server] Serving built frontend from ${env.frontendDistDir}`);
+  }
 });
 
 const io = attachRealtime(server);

@@ -9,7 +9,9 @@ floor planner, real-time collaboration, version history and restore, and a priva
 The repository contains two independent packages (`backend/` and `frontend/`) and
 automated API/browser suites under `tests/`. There is no root `package.json`; run commands
 from the relevant package directory as shown below. No live production deployment or real
-secrets are included in the repository.
+secrets are included in the repository. For production, the backend can serve the built
+SPA same-origin with `SERVE_FRONTEND=true` so CSRF and session cookies are first-party and
+mobile browsers that block third-party cookies can still sign in.
 
 ## Contents
 
@@ -91,13 +93,18 @@ Browser (React 19 SPA)
 - **Frontend**: React 19 + React Router SPA built with Vite. The landing, login, register
   and 404 pages are loaded up front; dashboards, editors, floor-plan workspace, Room View
   and My Models are lazy-loaded route chunks. REST, upload and Socket.IO clients all use
-  `VITE_API_BASE_URL` when set, otherwise the same origin.
+  `VITE_API_BASE_URL` when set, otherwise the same origin. For same-origin production
+  serving, `SERVE_FRONTEND=true` makes the backend serve `frontend/dist` together with the
+  API and Socket.IO (recommended for mobile browsers and in-app webviews).
 - **Backend**: Express 5 HTTP API and a Socket.IO server attached to the same HTTP server.
   Authentication uses a signed JWT in an httpOnly cookie plus a double-submit CSRF token
   for mutations. On startup the frontend verifies the session through a credentialed
-  `GET /api/auth/me` request, so session restoration works across separate frontend/API
-  origins without exposing tokens or relying on a JavaScript-readable cookie. Socket.IO joins
-  are re-authenticated and role-checked server-side.
+  `GET /api/auth/me` request, so session restoration works without exposing tokens or
+  relying on a JavaScript-readable cookie. When the built SPA is served from the API origin
+  (`SERVE_FRONTEND=true`) or through a same-origin reverse proxy, CSRF and session cookies
+  are first-party; split-origin deployments still work with exact CORS and
+  `SameSite=None; Secure` cookies but depend on third-party cookies. Socket.IO joins are
+  re-authenticated and role-checked server-side.
 - **Data**: MongoDB stores users, designs, floor plans, floor-plan versions, collaboration
   invitations and custom model metadata. Model bytes are stored privately on the local
   filesystem (`backend/storage/models` by default) or in S3-compatible object storage; only
@@ -161,15 +168,113 @@ locally with `npm run preview`.
 
 Route pages other than the landing/auth screens are lazy-loaded, so the initial
 landing/auth bundle stays small and the 2D editor, floor-plan workspace, 3D viewer and
-model library load on demand. For a split frontend/API deployment, set
-`VITE_API_BASE_URL` in `frontend/.env` (or the build environment) and set `CLIENT_ORIGIN`
-in the backend environment to the exact public frontend origin. See
-[Deployment](#deployment).
+model library load on demand. For a same-origin production deployment (recommended, and
+required for mobile browsers that block third-party cookies), leave `VITE_API_BASE_URL`
+unset, build the frontend, and start the backend with `SERVE_FRONTEND=true`:
+
+```bash
+cd frontend && npm run build
+cd ../backend && SERVE_FRONTEND=true npm start
+```
+
+The backend then serves `frontend/dist` at `http://localhost:5000` alongside `/api` and
+`/socket.io`; `FRONTEND_DIST_DIR` can override the default `<repo>/frontend/dist`
+location. For a split frontend/API deployment, set `VITE_API_BASE_URL` in `frontend/.env`
+(or the build environment) and set `CLIENT_ORIGIN` in the backend environment to the exact
+public frontend origin. See [Deployment](#deployment).
 
 ### Test Suites
 
-With MongoDB, the API server, and the frontend dev server running (or through the GitHub
-Actions workflow):
+#### One-command E2E runner
+
+With MongoDB, the API server (`API_BASE_URL`, default `http://127.0.0.1:5000`) and the
+frontend dev server (`E2E_BASE_URL`, default `http://127.0.0.1:5173`) running, the
+documented command for the complete local suite is:
+
+```bash
+node tests/run-e2e.cjs
+```
+
+Vite 8 shuts its dev server down when stdin reaches EOF. If you launch the frontend from
+a detached background script instead of an interactive terminal, set `CI=true` on that
+process (GitHub Actions already does) or keep its stdin open for the duration of the run.
+The new feature suites also intercept `/@vite/client` in their test pages with a quiet
+stub (no HMR WebSocket or automatic page reload), so a dev-server reconnect cannot detach
+form fields mid-check; Vite still serves all application modules normally. Keep the host
+awake for the duration of a full local run, since OS standby or a forced update restart
+would interrupt the local servers and browser.
+
+The runner checks that the local API health endpoint and frontend are reachable, runs all
+ten suites sequentially in isolated subprocesses (158 checks total: 120 legacy API/browser
+checks plus 38 checks in the five structured suites, including the same-origin production
+regression suite), streams live output, and exits non-zero if any check fails. It prints
+and writes:
+
+- **Self-contained HTML report** at `playwright-report/index.html` with passed, failed and
+  skipped totals, a filterable per-suite table, error messages, and failure screenshots
+  embedded as base64 so the file works offline. `playwright-report/results.json` holds the
+  same normalized results in machine-readable form.
+- **Failure artifacts** under `test-results/`: full-page screenshots in
+  `test-results/screenshots/`, Playwright trace archives in `test-results/traces/`, complete
+  stdout/stderr per suite in `test-results/logs/<suite>.log`, and structured per-suite JSON
+  in `test-results/suites/<suite>.json`. The report links every trace and suite log.
+- A summary table in the terminal plus the report, logs and trace folder paths.
+
+Optional runner flags and environment variables:
+
+- `node tests/run-e2e.cjs --only=app-e2e,models-e2e` runs a comma-separated subset of suite
+  ids (the report then covers only that run).
+- `E2E_SUITE_TIMEOUT_MS` overrides the per-suite timeout. `E2E_CHECK=<substring>` filters
+  checks only when a new structured spec is run directly (for example
+  `node tests/floorplan-e2e.cjs`); the unified runner always executes every check of each
+  selected suite.
+- Local runs are isolated integration tests. Every suite creates throwaway
+  `@example.test` accounts and plans/designs/models using a unique scope, and removes only
+  the records and uploaded model files it created. They never touch real user data.
+- A full local run registers roughly 60 throwaway accounts. The API keeps its production
+  registration safety limit (100 accounts per hour per IP) and login limits in process
+  memory, so running the full suite several times within an hour against the same
+  long-lived local backend process can produce `429` responses while registering test
+  accounts. Restart the local API to reset its in-memory limiter buckets (data is
+  untouched), or wait for the window to pass. CI starts a fresh API process for every run,
+  and production smoke never registers accounts.
+
+#### Production smoke tests (read-only)
+
+Production checks live in a separate mode and are never mixed into local runs:
+
+```bash
+node tests/run-e2e.cjs --mode production
+```
+
+By default this targets the deployed frontend `https://spacecraft-frontend.onrender.com`
+and API `https://spacecraft-dmy4.onrender.com` (override with `E2E_BASE_URL` /
+`API_BASE_URL`). Once production is migrated to the recommended same-origin web service,
+set both variables to that one origin so the smoke test checks the deployed SPA/API
+pairing. The suite is strictly read-only: it never creates, edits, uploads or
+deletes designs, floor plans, models or invitations. Public checks verify API health,
+CSRF cookie/CORS bootstrap, anonymous `/api/auth/me` rejection, the landing page, the login
+and registration forms, and the 404 fallback. Render cold starts are retried with long
+navigation/check timeouts.
+
+The credentialed check signs in only with a dedicated production smoke account supplied
+through environment variables, visits the dashboard, model library and floor-plan list
+without modifying anything, then logs out:
+
+```bash
+E2E_PROD_EMAIL='test-account@example.com' E2E_PROD_PASSWORD='…' \
+  node tests/run-e2e.cjs --mode production
+```
+
+If `E2E_PROD_EMAIL` or `E2E_PROD_PASSWORD` is not set, that check is reported as **SKIP**
+(not a failure) and the public checks still run. Keep the credentials in your shell or
+secret store only; never commit them. The production report is written to the same
+`playwright-report/index.html` and `test-results/` locations, replacing the previous run.
+
+#### Individual suites
+
+The unified runner invokes these scripts directly; each can also be run on its own with
+MongoDB and the required local servers up:
 
 - `node tests/collaboration-api.cjs` — REST + Socket.IO collaboration suite (31 checks).
   Creates and removes its own throwaway `collab-it-*@example.test` data. Optional
@@ -197,26 +302,63 @@ Actions workflow):
 
 - `node tests/audit-api.cjs` - final audit REST regression suite (13 checks) covering
   security headers and CORS origin handling, frontend cross-origin CSRF credentials/token
-  bootstrap and credentialed `/api/auth/me` session restore, production host-only
+  bootstrap and credentialed `/api/auth/me` session restore, production startup rejections
+  (SameSite, insecure remote HTTP origin, missing built frontend), production host-only
   `SameSite=None; Secure` cookie and CORS behavior, matching/missing/invalid CSRF
   registration handling, unauthenticated route rejection, malformed/oversized payloads,
   cookie flags, tampered sessions, cross-user IDOR checks, login and model-upload rate
   limits, and logout cleanup. Creates and removes `audit-it-*@example.test` data.
+- `node tests/app-e2e.cjs` - app-level browser suite (11 checks) covering the landing page,
+  registration and login validation, duplicate registration and return paths, session
+  persistence, logout, protected-route redirects, unknown design handling, room setup,
+  dashboard design CRUD and delete confirmation, API input validation and account isolation,
+  failed-request recovery, mobile navigation and accessibility basics (focus, dialog
+  semantics, accessible names). Writes structured results and failure artifacts under
+  `test-results/`.
+- `node tests/editor-e2e.cjs` - 2D/3D room editor browser suite (10 checks) covering
+  furniture add/move/resize/rotate/finish validation, layers rename/hide/lock/reorder/
+  duplicate/delete, autosave and reload persistence, manual save, architectural doors,
+  failed-save banner and retry, dirty exit choices, clear-room confirmation and undo, 3D
+  preview lock/return, keyboard shortcuts, and mobile editor drawers.
+- `node tests/models-e2e.cjs` - custom 3D model library browser suite (4 checks) covering
+  client and server validation (unsupported, empty, external-reference, corrupt, oversize),
+  failed upload retry, throttled upload progress, filename-derived names, WebGL preview,
+  search, rename validation/cancel, delete confirmation and reload persistence. Test files
+  are generated programmatically and cleaned up with their throwaway accounts.
+- `node tests/floorplan-e2e.cjs` - floor plan browser suite (10 checks) covering the plan
+  list, create dialog validation and unit switching, share dialog and delete confirmation,
+  workspace room dialog/rename/duplicate/delete, autosave failure and retry, save-before-
+  leaving dialog, cost planner estimates/budgets/room scopes/alternatives, 3D floor view,
+  shared viewer invitations and read-only workspace, mobile drawers, the 404 not-found page
+  and load-error retry recovery.
+- `node tests/production-origin-e2e.cjs` - same-origin production regression suite (3
+  checks). Starts the production server on a free loopback port with `SERVE_FRONTEND=true`
+  and the built frontend, verifies SPA/API serving and cache headers, checks that a mobile
+  Chrome profile with third-party cookies blocked still completes registration, session
+  restore, protected routes, logout and login (with a negative control proving the profile
+  blocks cross-site cookies), and repeats the desktop auth flow. It uses MongoDB like the
+  other local suites, auto-builds `frontend/dist` if missing, and creates/cleans only its
+  own throwaway accounts. The full runner's preflight still expects the local API and
+  Vite dev server to be running.
+- `node tests/production-smoke.cjs` - read-only production smoke suite (4 checks, one
+  credential-gated) described above.
 
-All suites use throwaway `@example.test` accounts and clean up only their own test records.
-Test screenshots and `*.last-run.json` files are local artifacts and are gitignored.
+All local suites use throwaway `@example.test` accounts and clean up only their own test
+records (and uploaded test model files). Legacy screenshots and `*.last-run.json` files are
+local artifacts and are gitignored; the unified report, structured JSON, logs, traces and
+screenshots live under `playwright-report/` and `test-results/` (also gitignored).
 
-The browser suites need two packages that are intentionally not runtime dependencies:
-Google Chrome and `playwright-core`. For a clean local run you can install
-`playwright-core` into a temporary directory and point the suites at it, for example on
-Linux/macOS:
+The browser suites and production smoke need two packages that are intentionally not
+runtime dependencies: Google Chrome and `playwright-core`. For a clean local run you can
+install `playwright-core` into a temporary directory and point the suites at it, for
+example on Linux/macOS:
 
 ```bash
 mkdir -p /tmp/spacecraft-pw
 npm install --prefix /tmp/spacecraft-pw playwright-core
 PLAYWRIGHT_CORE_PATH=/tmp/spacecraft-pw/node_modules/playwright-core \
   CHROME_PATH="$(command -v google-chrome || command -v chromium)" \
-  node tests/versions-e2e.cjs
+  node tests/run-e2e.cjs
 ```
 
 On Windows set `CHROME_PATH` only if Chrome is not installed at
@@ -228,15 +370,20 @@ service container and an ephemeral `spacecraft_ci` database.
 
 Backend configuration lives in `backend/.env` (see `backend/.env.example`). Never commit the
 real `.env`. With `NODE_ENV=production`, startup requires `JWT_SECRET`, `MONGODB_URI`, and
-`CLIENT_ORIGIN` (which must use `https://`), requires `COOKIE_SAMESITE=none` (the
-production default) so cross-site cookies work over HTTPS, and rejects `COOKIE_SECURE=false`.
+`CLIENT_ORIGIN` (which must use `https://`, except loopback `http://localhost` is accepted
+for local production-mode verification), requires `COOKIE_SAMESITE=none` (the production
+default) so split cross-site deployments remain supported, and rejects
+`COOKIE_SECURE=false`. `SERVE_FRONTEND=true` additionally requires a built frontend at
+`FRONTEND_DIST_DIR` (default `<repo>/frontend/dist`).
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `5000` | API port (integer `1`–`65535`) |
 | `NODE_ENV` | `development` | `development`, `production`, or `test`; any other value aborts startup |
 | `MONGODB_URI` | `mongodb://127.0.0.1:27017/spacecraft` | MongoDB connection string (`mongodb://` or `mongodb+srv://`). **Required in production**; the local default is for development only |
-| `CLIENT_ORIGIN` | `http://localhost:5173` | Exact allowed browser origin for credentialed CORS and Socket.IO (scheme + host + optional port, no path/query/credentials). **Required and must use `https://` in production** |
+| `CLIENT_ORIGIN` | `http://localhost:5173` | Exact allowed browser origin for credentialed CORS and Socket.IO (scheme + host + optional port, no path/query/credentials). **Required and must use `https://` in production** (loopback `http://localhost`/`127.0.0.1` is allowed for local production-mode verification) |
+| `SERVE_FRONTEND` | `false` | When `true`, the API server also serves the built SPA from `FRONTEND_DIST_DIR` (with SPA fallback) on the same origin as `/api` and `/socket.io`. Recommended in production so auth cookies are first-party; startup fails if `index.html` is missing |
+| `FRONTEND_DIST_DIR` | `<repo>/frontend/dist` | Built frontend directory served when `SERVE_FRONTEND=true`. Relative paths resolve from the backend process working directory; the test suite can override it |
 | `TRUST_PROXY` | `false` | Express `trust proxy` hop count used to derive `req.ip` for rate limiting. Set to an integer `1`–`20` when behind that many trusted reverse proxies (usually `1` on a PaaS); keep `false` when the API is directly exposed |
 | `JWT_SECRET` | *(required)* | Session signing secret, minimum 32 characters. Short values and example/placeholder patterns are rejected at startup |
 | `JWT_EXPIRES_IN` | `7d` | Session lifetime |
@@ -260,9 +407,10 @@ production default) so cross-site cookies work over HTTPS, and rejects `COOKIE_S
 
 Startup validation fails fast with a message naming the invalid variable, without printing
 its value, for: invalid `NODE_ENV`, `PORT`, `CLIENT_ORIGIN`, `COOKIE_SAMESITE`,
-`COOKIE_SECURE`, `TRUST_PROXY`, or `MODEL_STORAGE_DRIVER`; missing/short/placeholder
-`JWT_SECRET`; missing production `MONGODB_URI` or a malformed URI scheme; and incomplete S3
-configuration (missing bucket/region, unpaired static keys, or a malformed endpoint).
+`COOKIE_SECURE`, `SERVE_FRONTEND`, `TRUST_PROXY`, or `MODEL_STORAGE_DRIVER`;
+missing/short/placeholder `JWT_SECRET`; missing production `MONGODB_URI` or a malformed URI
+scheme; `SERVE_FRONTEND=true` without a built `index.html`; and incomplete S3 configuration
+(missing bucket/region, unpaired static keys, or a malformed endpoint).
 Invitation and retention values outside their bounds are clamped to the nearest allowed
 value.
 
@@ -284,24 +432,32 @@ Cookie, CORS, and Socket.IO consistency:
 - Auth, session-hint, and CSRF cookies are host-only (never set a broad `Domain`, such as
   `.onrender.com`), use `Path=/`, and are `SameSite=None; Secure` in production. Development
   defaults to `SameSite=Lax`, which matches the localhost Vite proxy and HTTP development.
-- `COOKIE_SAMESITE=none` requires HTTPS (`COOKIE_SECURE` is forced on). Browsers may still
-  block third-party cookies in privacy modes, so same-site custom domains or a same-origin
-  proxy remain the most resilient production topology, but cross-site HTTPS services such as
-  separate `*.onrender.com` frontend and API hosts need `SameSite=None; Secure`.
+- `COOKIE_SAMESITE=none` requires HTTPS (`COOKIE_SECURE` is forced on). When the SPA and API
+  are served from one origin (`SERVE_FRONTEND=true` or a same-origin reverse proxy), those
+  cookies are first-party, so iOS Safari/ITP, Android privacy settings and in-app webviews
+  that block third-party cookies still send them. Cross-site HTTPS services such as separate
+  `*.onrender.com` frontend and API hosts can receive `Set-Cookie` in a browser request but
+  have the cookie discarded under third-party-cookie blocking, which causes `CSRF_INVALID`
+  on login/registration and lost sessions on reload. `onrender.com` is on the Public Suffix
+  List, so its subdomains are different sites. Cookies remain `SameSite=None; Secure` for
+  compatibility with split deployments, but same-origin serving is the supported
+  mobile-safe production topology.
 
 ## Deployment
 
 The repository is ready to deploy from GitHub, but it intentionally contains no provider
-accounts, live secrets, custom domains, or Dockerfiles. SpaceCraft runs as a static
-frontend bundle, a long-lived Node.js API process (HTTP + Socket.IO on one port), and a
-MongoDB database. Uploaded model files live in private local storage or S3-compatible
+accounts, live secrets, custom domains, or Dockerfiles. SpaceCraft can run as one
+same-origin Node.js web service that serves the built SPA, REST API and Socket.IO, plus a
+MongoDB database (recommended), or as a separate static frontend bundle and long-lived
+Node.js API process. Uploaded model files live in private local storage or S3-compatible
 object storage.
 
 ### Hosting Options
 
 | Component | Practical options | Trade-offs to verify with the provider |
 |---|---|---|
-| Frontend (static SPA) | Cloudflare Pages, Netlify, Vercel (Hobby/Pro), or any static CDN | Build `frontend` with `npm ci && npm run build`; publish `frontend/dist`; configure an SPA rewrite so every route serves `/index.html`. |
+| Single same-origin web service (recommended) | Render Web Services, Railway, Fly.io, or a VPS running Node 22 | Build `frontend/dist`, then serve SPA + API + Socket.IO from the backend with `SERVE_FRONTEND=true`. Cookies are first-party, no CORS split is needed, and `/socket.io` upgrades work on the same origin. Must keep one instance and a long-lived process. |
+| Frontend (static SPA, split deployment) | Cloudflare Pages, Netlify, Vercel (Hobby/Pro), any static CDN, or a same-origin reverse proxy | Only recommended behind a same-origin reverse proxy that also routes `/api/*` and `/socket.io/*` to the API. A purely static host on a different site from the API relies on third-party cookies, which mobile browsers and in-app webviews often block. |
 | API + Socket.IO | Render Web Services, Railway, Fly.io, or a VPS | Must support a long-lived Node 22 process and WebSocket upgrades on `/socket.io`. Provider "serverless" functions are not suitable because the app keeps an in-process Socket.IO server and in-memory rate-limit state. |
 | Database | MongoDB Atlas (free/shared tier for a small demo, paid tier for production) or a managed MongoDB | Store the connection string as a secret, restrict network access, and enable backups appropriate to the data. Shared tiers have throughput, storage, and connection limits. |
 | Model files | Cloudflare R2, Backblaze B2, AWS S3, or another S3-compatible bucket via `MODEL_STORAGE_DRIVER=s3` | Keep the bucket private; SpaceCraft serves bytes only through the authenticated owner-scoped API. Configure bucket, region, endpoint, and credentials. |
@@ -313,15 +469,24 @@ A sleeping API causes slow first requests and drops WebSockets until it wakes.
 
 ### Recommended Architecture
 
-For a low-cost public demo with a clean growth path, use a static frontend host plus a
-single long-lived API web service, with the database and model files kept off the API host:
+For production that works reliably on mobile browsers and in-app webviews, serve the SPA,
+REST API and Socket.IO from one HTTPS origin, with MongoDB and model files kept off the web
+service:
 
-1. **Frontend:** deploy `frontend/` as a static site. Set `VITE_API_BASE_URL` to the HTTPS
-   API URL at build time (for example `https://api.example.com`). Configure an SPA fallback
-   to `/index.html` and serve over HTTPS.
-2. **API:** deploy `backend/` as one Node 22 web service. Use build command
-   `npm ci --no-audit --no-fund`, start command `npm start`, and health check path
-   `/api/health`. Do not enable multiple instances.
+1. **Build the frontend for same-origin:** from the repository root run
+   `npm --prefix frontend ci --no-audit --no-fund && npm --prefix frontend run build`.
+   Leave `VITE_API_BASE_URL` unset/empty so the bundle calls relative `/api` and
+   `/socket.io` URLs.
+2. **Web service (SPA + API):** deploy the repository as one Node 22 web service with the
+   root directory at the repository root. Use build command
+   `npm --prefix backend ci --no-audit --no-fund && npm --prefix frontend ci --no-audit --no-fund && npm --prefix frontend run build`
+   and start command `npm --prefix backend start`. Set `SERVE_FRONTEND=true` and
+   `CLIENT_ORIGIN` to the service's exact public HTTPS origin (for example
+   `https://app.example.com`). Health check path: `/api/health`. Do not enable multiple
+   instances. The backend serves `frontend/dist` (override with `FRONTEND_DIST_DIR`) with
+   an SPA fallback while `/api/*` and `/socket.io/*` stay on the API and Socket.IO server
+   at the same origin. Building in the service's build command ensures `frontend/dist`
+   exists at runtime because `dist/` is not committed.
 3. **Database:** create a MongoDB deployment and set `MONGODB_URI` as a secret. If the API
    starts before MongoDB is reachable it runs in degraded mode and logs a warning; restart
    it once the database is available because it does not retry the initial connection.
@@ -329,7 +494,15 @@ single long-lived API web service, with the database and model files kept off th
    `MODEL_STORAGE_DRIVER=s3` with the bucket/region/endpoint/keys. For Cloudflare R2, use
    region `auto` and the account's S3 endpoint. Set `MODEL_STORAGE_DRIVER=local` only if the
    host provides a persistent disk mounted at `MODEL_STORAGE_LOCAL_DIR`.
-5. **Custom domains:** if possible, serve both the frontend and API from one origin (same-origin reverse proxy) because some browsers restrict third-party cookies. Separate services such as `*.onrender.com` or `https://app.example.com` + `https://api.example.com` use `SameSite=None; Secure` cookies, which requires HTTPS (`COOKIE_SAMESITE=none` is required in production). Same-site custom domains remain less exposed to third-party cookie restrictions than completely different registrable domains.
+5. **Custom domains and TLS:** point one HTTPS hostname at the web service and use that
+   exact origin in `CLIENT_ORIGIN`. Avoid split `*.onrender.com` frontend and API services:
+   `onrender.com` is on the Public Suffix List, so the two hosts are cross-site, and
+   browsers that block third-party cookies discard the CSRF/session cookies (login then
+   fails with `CSRF_INVALID`). If a static frontend must stay on a separate host, route
+   both the frontend and `/api/*` plus `/socket.io/*` (including WebSocket upgrades) through
+   one same-origin reverse proxy. Split cross-site hosts remain compatible with
+   `SameSite=None; Secure` cookies and exact `CLIENT_ORIGIN` CORS, but are subject to
+   browser third-party-cookie blocking.
 
 Production environment checklist:
 
@@ -338,24 +511,33 @@ Production environment checklist:
 | Backend | `NODE_ENV` | `production` |
 | Backend | `PORT` | Usually supplied by the host; must be an integer `1`–`65535` |
 | Backend | `MONGODB_URI` | Required in production; `mongodb://` or `mongodb+srv://` URI kept in a secret store |
-| Backend | `CLIENT_ORIGIN` | Exact frontend HTTPS origin, e.g. `https://app.example.com` (no path) |
+| Backend | `CLIENT_ORIGIN` | Exact public HTTPS origin of the web service/frontend, e.g. `https://app.example.com` (no path) |
+| Backend | `SERVE_FRONTEND` | `true` for the recommended single-service deployment; serves the built SPA from `FRONTEND_DIST_DIR` on the same origin |
+| Backend | `FRONTEND_DIST_DIR` | Optional override for the built SPA directory; default `<repo>/frontend/dist` |
 | Backend | `JWT_SECRET` | Random value of at least 32 characters, stored as a secret (never reuse the example) |
 | Backend | `COOKIE_SECURE` | Omit (defaults to `true`) or set `true`; `false` is rejected |
-| Backend | `COOKIE_SAMESITE` | `none` (also the production default; `lax`/`strict` are rejected in production) |
+| Backend | `COOKIE_SAMESITE` | `none` (also the production default; `lax`/`strict` are rejected in production). Cookies are first-party when the SPA and API share the origin |
 | Backend | `TRUST_PROXY` | `1` behind one PaaS/reverse-proxy hop (verify the hop count); `false` if directly exposed |
 | Backend | `MODEL_STORAGE_DRIVER` + S3 vars | `s3` plus `MODEL_S3_BUCKET`, `MODEL_S3_REGION`, optional endpoint/prefix, and either a paired key set or the host's workload credential chain |
-| Frontend build | `VITE_API_BASE_URL` | HTTPS API URL baked into the bundle (for Render: `https://spacecraft-dmy4.onrender.com`); rebuild whenever it changes |
+| Frontend build | `VITE_API_BASE_URL` | Leave unset/empty for same-origin serving (`SERVE_FRONTEND=true` or a same-origin reverse proxy). Set to the HTTPS API URL only for split deployments; rebuild whenever it changes |
 | Frontend build | `VITE_API_PROXY_TARGET` | Leave unset in production builds; it is only for the local Vite dev proxy |
 
-For separate Render services, set the backend `CLIENT_ORIGIN` to the exact frontend origin
-(for example `https://spacecraft-frontend.onrender.com`) and build the frontend with
-`VITE_API_BASE_URL=https://spacecraft-dmy4.onrender.com`. The API then allows that exact
-origin with credentials enabled and serves host-only `SameSite=None; Secure` cookies.
+For the separate-service alternative, set the backend `CLIENT_ORIGIN` to the exact
+frontend origin and build the frontend with `VITE_API_BASE_URL` set to the HTTPS API URL.
+The API then allows that exact origin with credentials enabled and serves host-only
+`SameSite=None; Secure` cookies. This is how the existing split Render setup
+(`https://spacecraft-frontend.onrender.com` calling `https://spacecraft-dmy4.onrender.com`)
+works, but third-party-cookie blocking on mobile can still reject the cookies. Moving that
+deployment to the same-origin model requires building the frontend with
+`VITE_API_BASE_URL` unset, running the backend with `SERVE_FRONTEND=true` (so it serves
+`frontend/dist`), and setting `CLIENT_ORIGIN` to that service's public origin; the old
+static frontend origin is no longer needed unless fronted by a same-origin proxy. No code
+change can make split cross-site hosts unaffected by third-party cookie blocking.
 
-Same-origin alternative: if your frontend host or reverse proxy can route both `/api/*`
-and `/socket.io/*` (including WebSocket upgrades) to the API, leave `VITE_API_BASE_URL`
-empty and serve both under one HTTPS origin. That avoids cross-site cookies entirely. The
-Vite dev proxy is only for local development, not a production server.
+If using a separate frontend host or reverse proxy instead of `SERVE_FRONTEND=true`, route
+both `/api/*` and `/socket.io/*` (including WebSocket upgrades) to the API under one HTTPS
+origin, and leave `VITE_API_BASE_URL` empty. The Vite dev proxy is only for local
+development, not a production server.
 
 ### Deployment Limitations
 
@@ -367,10 +549,17 @@ Vite dev proxy is only for local development, not a production server.
   forwards upgrade requests. Serverless/edge function platforms are not a fit for the API.
 - **Storage durability:** local model files are tied to the API filesystem. Use S3-compatible
   storage (or a persistent volume) so uploads survive restarts and redeploys.
-- **HTTPS and edge headers:** production cookies require HTTPS. Configure the frontend host
-  or reverse proxy to send HSTS and a Content-Security-Policy; the API already sends
-  `X-Content-Type-Options`, `X-Frame-Options`, and `Referrer-Policy`, and hides
-  `X-Powered-By`.
+- **Mobile third-party cookie restrictions:** browsers and in-app webviews that block
+  third-party cookies (notably iOS Safari/ITP, WKWebView in-app browsers, and Android
+  Chrome/WebView privacy settings) discard cross-site CSRF/session cookies even when they
+  are `SameSite=None; Secure`. This is why production should serve the SPA and API from
+  one origin (`SERVE_FRONTEND=true` or a same-origin reverse proxy). Login, registration,
+  session restoration and logout work in that topology; split cross-site deployments keep
+  failing in those browsers regardless of frontend retry logic.
+- **HTTPS and edge headers:** production cookies require HTTPS. Configure the frontend host,
+  reverse proxy, or CDN in front of the web service to send HSTS and a
+  Content-Security-Policy; the app already sends `X-Content-Type-Options`,
+  `X-Frame-Options`, and `Referrer-Policy`, and hides `X-Powered-By`.
 - **No external scheduler required:** invitations expire lazily and version retention runs
   synchronously during writes. Large plans, uploads, and backups share the single API
   process's resources; size the instance accordingly.
@@ -383,10 +572,15 @@ local or production database), Node 22 with npm caching, `npm ci` in both packag
 production frontend build, and a temporary `playwright-core` install with the runner's
 Chrome. A random `JWT_SECRET` is generated per run and masked before being passed to the
 server. The workflow starts the API and Vite dev server against the isolated
-`spacecraft_ci` database, waits for both health checks, and runs all five suites
-(13 + 31 + 17 + 41 + 18 = 120 checks). On failure it prints server logs and uploads test
-screenshots/run reports as workflow artifacts. The workflow is configured in the repository
-and has not run on GitHub during local preparation.
+`spacecraft_ci` database, waits for both health checks, and runs the unified local suite
+with `node tests/run-e2e.cjs --mode local` (10 suites, 158 checks, including the
+same-origin production regression suite). On failure it prints
+server logs, and on every run it uploads the self-contained `playwright-report/` HTML report
+and normalized results plus `test-results/` logs, structured JSON, failure screenshots and
+traces, along with legacy `tests/*.png` and `tests/*.last-run.json` artifacts. Production
+smoke tests (`--mode production`) are intentionally not part of CI because they require
+network access and dedicated production test credentials. The workflow is configured in
+the repository and has not run on GitHub during local preparation.
 
 ## Floor Plan System (Enhancement 4)
 
@@ -1117,9 +1311,10 @@ frontend/
 docs/
   screenshots/     curated README screenshots captured from demo data
 .github/
-  workflows/       ci.yml (ephemeral MongoDB, build, and all five test suites)
-tests/             collaboration, version history and final-audit API + browser E2E suites
-                   (screenshots and *.last-run.json written here are gitignored)
+  workflows/       ci.yml (ephemeral MongoDB, build, and the unified E2E suite)
+tests/             unified runner (run-e2e.cjs), feature E2E specs, production smoke,
+                   support helpers, and legacy API/browser suites
+                   (legacy screenshots and *.last-run.json written here are gitignored)
 .gitignore
 README.md
 ```

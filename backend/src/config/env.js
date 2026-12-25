@@ -1,7 +1,15 @@
 import "dotenv/config";
+import fs from "node:fs";
+import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 
 const NODE_ENVS = ["development", "production", "test"];
+const LOOPBACK_HTTP_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const DEFAULT_FRONTEND_DIST_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../../frontend/dist",
+);
 const SAME_SITE_VALUES = ["lax", "strict", "none"];
 const PLACEHOLDER_SECRET_PATTERN =
   /(replace[-_ ]?with|change[-_ ]?me|your[-_ ]?(?:jwt[-_ ]?)?secret|example[-_ ]?secret)/i;
@@ -127,8 +135,12 @@ function parseClientOrigin(value, { isProduction }) {
       "CLIENT_ORIGIN must contain only the scheme, host, and optional port (no path, query, fragment, or credentials).",
     );
   }
-  if (isProduction && parsed.protocol !== "https:") {
-    throw new Error("CLIENT_ORIGIN must use https:// when NODE_ENV=production.");
+  const isLoopbackHttp =
+    parsed.protocol === "http:" && LOOPBACK_HTTP_HOSTS.has(parsed.hostname);
+  if (isProduction && parsed.protocol !== "https:" && !isLoopbackHttp) {
+    throw new Error(
+      "CLIENT_ORIGIN must use https:// when NODE_ENV=production (http://localhost is allowed for local verification).",
+    );
   }
   return parsed.origin;
 }
@@ -176,6 +188,22 @@ function optionalString(value) {
   return normalized || "";
 }
 
+function parseFrontendDistDir(value, { serveFrontend }) {
+  const configured = optionalString(value);
+  const resolved = configured
+    ? path.resolve(process.cwd(), configured)
+    : DEFAULT_FRONTEND_DIST_DIR;
+  if (serveFrontend) {
+    const indexFile = path.join(resolved, "index.html");
+    if (!fs.existsSync(indexFile)) {
+      throw new Error(
+        `SERVE_FRONTEND requires a built frontend at ${resolved} (missing index.html). Run "npm run build" in frontend/ or set FRONTEND_DIST_DIR.`,
+      );
+    }
+  }
+  return resolved;
+}
+
 const nodeEnv = parseNodeEnv(process.env.NODE_ENV);
 const isProduction = nodeEnv === "production";
 
@@ -207,6 +235,14 @@ const cookieSecure = configuredCookieSecure || cookieSameSite === "none";
 const mongodbUri = parseMongoUri(process.env.MONGODB_URI, { isProduction });
 const clientOrigin = parseClientOrigin(process.env.CLIENT_ORIGIN, { isProduction });
 const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
+const serveFrontend = parseStrictBoolean(
+  "SERVE_FRONTEND",
+  process.env.SERVE_FRONTEND,
+  false,
+);
+const frontendDistDir = parseFrontendDistDir(process.env.FRONTEND_DIST_DIR, {
+  serveFrontend,
+});
 
 const modelStorageDriver = parseStorageDriver(process.env.MODEL_STORAGE_DRIVER);
 const modelUploadMaxMb = parsePositiveNumber(process.env.MODEL_UPLOAD_MAX_MB, 25);
@@ -252,6 +288,8 @@ export const env = Object.freeze({
   mongodbUri,
   clientOrigin,
   trustProxy,
+  serveFrontend,
+  frontendDistDir,
   jwtSecret,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN?.trim() || "7d",
   cookieSameSite,

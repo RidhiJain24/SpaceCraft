@@ -127,16 +127,18 @@ function getFreePort() {
 function productionEnv(port, overrides = {}) {
   const env = {
     ...process.env,
-    ...overrides,
     NODE_ENV: "production",
     PORT: String(port),
     MONGODB_URI: MONGO_URI,
     CLIENT_ORIGIN: PRODUCTION_FRONTEND_ORIGIN,
     JWT_SECRET: crypto.randomBytes(32).toString("hex"),
     TRUST_PROXY: "1",
+    ...overrides,
   };
   if (!("COOKIE_SAMESITE" in overrides)) delete env.COOKIE_SAMESITE;
   if (!("COOKIE_SECURE" in overrides)) delete env.COOKIE_SECURE;
+  if (!("SERVE_FRONTEND" in overrides)) delete env.SERVE_FRONTEND;
+  if (!("FRONTEND_DIST_DIR" in overrides)) delete env.FRONTEND_DIST_DIR;
   delete env.DOTENV_CONFIG_PATH;
   return env;
 }
@@ -203,11 +205,11 @@ async function withProductionServer(callback) {
   }
 }
 
-async function assertProductionSameSiteRejected() {
+async function assertProductionStartupRejected(overrides, pattern, label) {
   const port = await getFreePort();
   const child = spawn(process.execPath, [path.join(__dirname, "../backend/src/server.js")], {
     cwd: __dirname,
-    env: productionEnv(port, { COOKIE_SAMESITE: "lax" }),
+    env: productionEnv(port, overrides),
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -227,9 +229,27 @@ async function assertProductionSameSiteRejected() {
       resolve({ code, timedOut: false });
     });
   });
-  assert.equal(result.timedOut, false, `production API should reject SameSite=Lax\n${output}`);
-  assert.notEqual(result.code, 0);
-  assert.match(output, /COOKIE_SAMESITE must be "none" when NODE_ENV=production/);
+  assert.equal(result.timedOut, false, `${label}\n${output}`);
+  assert.notEqual(result.code, 0, `${label}\n${output}`);
+  assert.match(output, pattern);
+}
+
+async function assertProductionStartupRejections() {
+  await assertProductionStartupRejected(
+    { COOKIE_SAMESITE: "lax" },
+    /COOKIE_SAMESITE must be "none" when NODE_ENV=production/,
+    "production API should reject SameSite=Lax",
+  );
+  await assertProductionStartupRejected(
+    { CLIENT_ORIGIN: "http://app.example.com" },
+    /CLIENT_ORIGIN must use https:\/\/ when NODE_ENV=production/,
+    "production API should reject a non-loopback HTTP origin",
+  );
+  await assertProductionStartupRejected(
+    { SERVE_FRONTEND: "true", FRONTEND_DIST_DIR: path.join(__dirname, "missing-dist") },
+    /SERVE_FRONTEND requires a built frontend/,
+    "production API should reject SERVE_FRONTEND without a built frontend",
+  );
 }
 
 async function verifyFrontendAuthRequests() {
@@ -369,7 +389,7 @@ async function main() {
   await verifyFrontendAuthRequests();
   pass("frontend CSRF bootstrap, registration and session restore use cross-origin credentials and matching tokens");
 
-  await assertProductionSameSiteRejected();
+  await assertProductionStartupRejections();
   await withProductionServer(async (productionBase) => {
     const csrfResponse = await fetch(`${productionBase}/api/auth/csrf`, {
       headers: { Origin: PRODUCTION_FRONTEND_ORIGIN, Accept: "application/json" },

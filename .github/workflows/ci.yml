@@ -16,7 +16,7 @@ jobs:
   build-and-test:
     name: Build and test
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
 
     services:
       mongodb:
@@ -112,20 +112,8 @@ jobs:
           echo
           google-chrome --version
 
-      - name: Run audit API regression suite
-        run: node tests/audit-api.cjs
-
-      - name: Run collaboration API suite
-        run: node tests/collaboration-api.cjs
-
-      - name: Run version history API suite
-        run: node tests/versions-api.cjs
-
-      - name: Run collaboration browser E2E suite
-        run: node tests/collaboration-e2e.cjs
-
-      - name: Run version history browser E2E suite
-        run: node tests/versions-e2e.cjs
+      - name: Run unified E2E suite
+        run: node tests/run-e2e.cjs --mode local
 
       - name: Show server logs on failure
         if: failure()
@@ -135,12 +123,14 @@ jobs:
           echo "--- frontend log ---"
           tail -n 100 /tmp/spacecraft-frontend.log || true
 
-      - name: Upload failure artifacts
-        if: failure()
+      - name: Upload E2E report and artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ci-failure-artifacts
+          name: e2e-report-and-artifacts
           path: |
+            playwright-report/
+            test-results/
             tests/*.png
             tests/*.last-run.json
           if-no-files-found: ignore

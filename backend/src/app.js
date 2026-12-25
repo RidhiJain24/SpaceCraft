@@ -8,6 +8,7 @@ import modelRoutes from "./routes/model.routes.js";
 import floorPlanRoutes from "./routes/floorPlan.routes.js";
 import invitationRoutes from "./routes/invitation.routes.js";
 import healthRoutes from "./routes/health.routes.js";
+import { mountFrontend } from "./middleware/frontendStatic.js";
 import { notFoundHandler } from "./middleware/notFound.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 
@@ -48,6 +49,10 @@ export function createApp() {
   app.use("/api/models", modelRoutes);
   app.use("/api/floor-plans", floorPlanRoutes);
   app.use("/api/invitations", invitationRoutes);
+
+  if (env.serveFrontend) {
+    mountFrontend(app, { distDir: env.frontendDistDir });
+  }
 
   app.use(notFoundHandler);
   app.use(errorHandler);
