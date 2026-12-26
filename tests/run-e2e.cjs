@@ -124,6 +124,14 @@ const LOCAL_SUITES = [
     timeoutMs: 600000,
   },
   {
+    id: "catalog-e2e",
+    script: "catalog-e2e.cjs",
+    kind: "structured",
+    description:
+      "Expanded catalogue: metadata and paired 2D/3D consistency, all 160 expanded pieces in 2D/3D, backend allow-list and pricing, library placement, transforms, autosave and cost totals",
+    timeoutMs: 600000,
+  },
+  {
     id: "production-origin-e2e",
     script: "production-origin-e2e.cjs",
     kind: "structured",

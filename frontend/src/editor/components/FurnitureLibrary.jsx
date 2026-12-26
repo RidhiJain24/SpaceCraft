@@ -14,6 +14,7 @@ import {
 } from "../editorUtils";
 import FurnitureThumbnail from "./FurnitureThumbnail";
 import { CloseIcon, PlusIcon, SearchIcon } from "../../components/ui/Icons";
+import { formatMoney } from "../../floorplan/constants";
 
 const CATEGORY_COUNTS = FURNITURE_CATALOG.reduce((counts, item) => {
   counts[item.category] = (counts[item.category] ?? 0) + 1;
@@ -219,6 +220,17 @@ export default function FurnitureLibrary({
                           ? `${formatNumber(dimensions.width, 2)} ${unitLabel(unit)} wide`
                           : `${formatNumber(dimensions.width, 1)} × ${formatNumber(dimensions.height, 1)} ${unitLabel(unit)}`}{" "}
                         &middot; {getCategoryName(item.category)}
+                      </p>
+                      <p className="mt-1 flex items-center gap-1.5 truncate font-sans text-[0.68rem] font-medium text-taupe">
+                        <span className="rounded-full bg-sand-light px-1.5 py-0.5 text-[0.62rem] uppercase tracking-[0.06em]">
+                          {item.style ?? "Contemporary"}
+                        </span>
+                        {typeof item.price === "number" && (
+                          <span className="tabular-nums">{formatMoney(item.price, "INR")}</span>
+                        )}
+                        {item.materials?.length > 0 && (
+                          <span className="truncate opacity-80">{item.materials.join(", ")}</span>
+                        )}
                       </p>
                     </div>
                     <button

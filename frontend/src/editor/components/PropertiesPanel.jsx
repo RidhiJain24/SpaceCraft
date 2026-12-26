@@ -62,6 +62,7 @@ function NumberField({
   const [draft, setDraft] = useState(() => formatNumber(value, 2));
   const [focused, setFocused] = useState(false);
   const [error, setError] = useState("");
+  const editStartRef = useRef(value);
 
   useEffect(() => {
     if (!focused) {
@@ -106,7 +107,9 @@ function NumberField({
   };
 
   const handleFocus = () => {
+    editStartRef.current = value;
     setFocused(true);
+    setError("");
     onBegin();
   };
 
@@ -114,6 +117,21 @@ function NumberField({
     setFocused(false);
     setError("");
     onEnd();
+  };
+
+  const handleKeyDown = (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.currentTarget.blur();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      const original = editStartRef.current;
+      setDraft(formatNumber(original, 2));
+      setError("");
+      onLive(original);
+      event.currentTarget.blur();
+    }
   };
 
   return (
@@ -137,9 +155,7 @@ function NumberField({
           onFocus={handleFocus}
           onBlur={handleBlur}
           onChange={handleChange}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") event.currentTarget.blur();
-          }}
+          onKeyDown={handleKeyDown}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
           className={`editor-number h-9 w-full rounded-lg border px-3 pr-9 font-sans text-[0.82rem] font-medium tabular-nums text-charcoal shadow-[inset_0_1px_2px_rgba(39,34,29,0.03)] transition-all duration-200 focus:outline-none ${

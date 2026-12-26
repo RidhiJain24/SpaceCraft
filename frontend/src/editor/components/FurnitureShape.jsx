@@ -1,5 +1,6 @@
 import { Circle, Ellipse, Group, Line, Rect } from "react-konva";
-import { FINISH_BY_ID } from "../furnitureCatalog";
+import { FINISH_BY_ID, getFurniture } from "../furnitureCatalog";
+import ExpandedFurnitureShape from "./ExpandedFurnitureShape";
 
 const OUTLINE = "#3a332c";
 const PAPER = "#f7f2e9";
@@ -2188,9 +2189,10 @@ const RENDERERS = {
   "floor-mirror": FloorMirror,
 };
 
-export default function FurnitureShape({ type, width, height, finish = "linen" }) {
+export default function FurnitureShape({ type, width, height, finish = "linen", item = null }) {
+  if (width <= 0 || height <= 0) return null;
+  const entry = item ?? getFurniture(type);
   const Renderer = RENDERERS[type];
-  if (!Renderer || width <= 0 || height <= 0) return null;
 
   const u = Math.min(width, height);
   const stroke = Math.max(1, u * 0.018);
@@ -2201,14 +2203,32 @@ export default function FurnitureShape({ type, width, height, finish = "linen" }
     shadowOffsetY: Math.max(1.5, u * 0.04),
   };
 
-  return (
-    <Renderer
-      w={width}
-      h={height}
-      u={u}
-      p={paletteFor(finish)}
-      stroke={stroke}
-      shadow={shadow}
-    />
-  );
+  if (Renderer) {
+    return (
+      <Renderer
+        w={width}
+        h={height}
+        u={u}
+        p={paletteFor(finish)}
+        stroke={stroke}
+        shadow={shadow}
+      />
+    );
+  }
+
+  if (entry?.family) {
+    return (
+      <ExpandedFurnitureShape
+        item={entry}
+        w={width}
+        h={height}
+        u={u}
+        p={paletteFor(finish)}
+        stroke={stroke}
+        shadow={shadow}
+      />
+    );
+  }
+
+  return null;
 }

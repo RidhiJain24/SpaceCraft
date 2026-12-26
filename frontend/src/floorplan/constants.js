@@ -1,3 +1,5 @@
+import { EXPANDED_RATE_TABLE } from "../editor/catalog/expandedCatalog";
+
 export const METRES_PER_FOOT = 0.3048;
 
 export const FLOOR_UNITS = ["m", "ft"];
@@ -149,6 +151,7 @@ export const DEFAULT_UNIT_RATES = {
   "round-rug": 9500,
   "indoor-plant": 3500,
   "floor-mirror": 8500,
+  ...EXPANDED_RATE_TABLE,
 };
 
 export const DEFAULT_PRICING = {

@@ -68,7 +68,12 @@ export const FurnitureItem3D = memo(function FurnitureItem3D({
   const rotationDeg = Number(item.rotation) || 0;
   const rotationY = -(rotationDeg * Math.PI) / 180;
   const finishId = item.properties?.finish ?? "linen";
-  const isRug = item.type === "area-rug" || item.type === "round-rug";
+  const catalogItem = getFurniture(item.type);
+  const isRug =
+    item.type === "area-rug" ||
+    item.type === "round-rug" ||
+    catalogItem?.family === "rug" ||
+    catalogItem?.renderLayer === 0;
 
   const handleClick = (event) => {
     if (event.delta > 4) return;

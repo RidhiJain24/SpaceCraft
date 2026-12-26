@@ -16,6 +16,8 @@ export const DOOR_HEAD = 2.08;
 export const WINDOW_SILL = 0.92;
 export const WINDOW_HEAD = 2.16;
 
+import { EXPANDED_FURNITURE_HEIGHTS } from "../editor/catalog/expandedCatalog";
+
 // Vertical furniture heights are not stored in the 2D plan, so each catalogue
 // type gets a realistic default height (metres) used only for the 3D preview.
 export const FURNITURE_HEIGHTS = {
@@ -78,6 +80,7 @@ export const FURNITURE_HEIGHTS = {
   "round-rug": 0.02,
   "indoor-plant": 0.98,
   "floor-mirror": 1.68,
+  ...EXPANDED_FURNITURE_HEIGHTS,
 };
 
 export const DEFAULT_FURNITURE_HEIGHT = 0.82;

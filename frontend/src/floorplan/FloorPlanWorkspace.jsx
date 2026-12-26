@@ -222,6 +222,12 @@ export default function FloorPlanWorkspace() {
   const latestSaveErrorRef = useRef("");
   const saveNowRef = useRef(null);
   const nameEditingRef = useRef(false);
+  const nameDraftRef = useRef("");
+  const nameCancelRef = useRef(false);
+  const replaceNameDraft = (value) => {
+    nameDraftRef.current = value;
+    setNameDraft(value);
+  };
   const serverRevisionRef = useRef(0);
   const accessRef = useRef(null);
   const canEditRef = useRef(false);
@@ -335,7 +341,7 @@ export default function FloorPlanWorkspace() {
         setRev(0);
         setSavedRev(0);
         setPlan(hydrated);
-        setNameDraft(hydrated.name ?? "");
+        replaceNameDraft(hydrated.name ?? "");
         if (initialRoom) setSelectedRoomId(initialRoom.id);
         setSaveStatus("saved");
         setLastSavedAt(hydrated.updatedAt ?? null);
@@ -393,7 +399,7 @@ export default function FloorPlanWorkspace() {
 
   useEffect(() => {
     if (nameEditingRef.current) return;
-    if (plan?.name !== undefined) setNameDraft(plan.name ?? "");
+    if (plan?.name !== undefined) replaceNameDraft(plan.name ?? "");
   }, [plan?.name]);
 
   useEffect(() => {
@@ -1106,20 +1112,34 @@ export default function FloorPlanWorkspace() {
   const commitName = useCallback(() => {
     const current = planRef.current;
     if (!current) return;
+    const resetToSaved = () => {
+      const saved = current.name ?? "";
+      nameDraftRef.current = saved;
+      setNameDraft(saved);
+    };
+    if (nameCancelRef.current) {
+      nameCancelRef.current = false;
+      resetToSaved();
+      return;
+    }
     if (!canEditRef.current) {
-      setNameDraft(current.name ?? "");
+      resetToSaved();
       return;
     }
-    const next = nameDraft.trim().slice(0, 80);
+    const raw = nameDraftRef.current ?? "";
+    const next = raw.trim().slice(0, 80);
     if (!next) {
-      setNameDraft(current.name ?? "");
+      resetToSaved();
       return;
     }
-    if (next === current.name) return;
-    if (!commitPlan({ ...current, name: next })) {
-      setNameDraft(current.name ?? "");
+    if (next === current.name) {
+      if (raw !== current.name) resetToSaved();
+      return;
     }
-  }, [commitPlan, nameDraft]);
+    if (!commitPlan({ ...current, name: next })) {
+      resetToSaved();
+    }
+  }, [commitPlan]);
 
   const handleStay = useCallback(() => {
     blocker.reset?.();
@@ -1218,7 +1238,7 @@ export default function FloorPlanWorkspace() {
       setConflict(null);
       setRemoteUpdate(null);
       setPlan(hydrated);
-      setNameDraft(hydrated.name ?? "");
+      replaceNameDraft(hydrated.name ?? "");
       setSaveStatus("saved");
       setSaveError("");
       latestSaveErrorRef.current = "";
@@ -1341,7 +1361,7 @@ export default function FloorPlanWorkspace() {
       setConflict(null);
       setRemoteUpdate(null);
       setPlan(hydrated);
-      setNameDraft(hydrated.name ?? "");
+      replaceNameDraft(hydrated.name ?? "");
       setSaveStatus("saved");
       setSaveError("");
       latestSaveErrorRef.current = "";
@@ -1974,8 +1994,12 @@ export default function FloorPlanWorkspace() {
                 autoComplete="off"
                 onFocus={() => {
                   nameEditingRef.current = true;
+                  nameCancelRef.current = false;
                 }}
-                onChange={(event) => setNameDraft(event.target.value)}
+                onChange={(event) => {
+                  nameCancelRef.current = false;
+                  replaceNameDraft(event.target.value);
+                }}
                 onBlur={() => {
                   nameEditingRef.current = false;
                   commitName();
@@ -1985,7 +2009,9 @@ export default function FloorPlanWorkspace() {
                     event.preventDefault();
                     event.currentTarget.blur();
                   } else if (event.key === "Escape") {
-                    setNameDraft(planRef.current?.name ?? "");
+                    event.preventDefault();
+                    nameCancelRef.current = true;
+                    replaceNameDraft(planRef.current?.name ?? "");
                     event.currentTarget.blur();
                   }
                 }}

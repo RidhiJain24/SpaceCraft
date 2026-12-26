@@ -87,26 +87,33 @@ export function NumberField({
 }) {
   const format = (next) =>
     typeof next === "number" && Number.isFinite(next) ? String(Math.round(next * 1000) / 1000) : "";
-  const [draft, setDraft] = useState(format(value));
+  const [draft, setDraft] = useState(() => format(value));
+  const draftRef = useRef(format(value));
   const focusedRef = useRef(false);
+  const cancelRef = useRef(false);
+  const replaceDraft = (next) => {
+    draftRef.current = next;
+    setDraft(next);
+  };
 
   useEffect(() => {
-    if (!focusedRef.current) setDraft(format(value));
+    if (!focusedRef.current) replaceDraft(format(value));
   }, [value]);
 
   const commit = () => {
-    const parsed = Number(draft);
-    if (draft.trim() === "" || !Number.isFinite(parsed)) {
-      setDraft(format(value));
+    const raw = draftRef.current ?? "";
+    const parsed = Number(raw);
+    if (raw.trim() === "" || !Number.isFinite(parsed)) {
+      replaceDraft(format(value));
       return;
     }
     let next = parsed;
     if (Number.isFinite(min)) next = Math.max(min, next);
     if (Number.isFinite(max)) next = Math.min(max, next);
-    setDraft(format(next));
+    replaceDraft(format(next));
     if (next !== value) {
       const accepted = onCommit?.(next);
-      if (accepted === false) setDraft(format(value));
+      if (accepted === false) replaceDraft(format(value));
     }
   };
 
@@ -128,10 +135,19 @@ export function NumberField({
           disabled={disabled}
           onFocus={() => {
             focusedRef.current = true;
+            cancelRef.current = false;
           }}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            cancelRef.current = false;
+            replaceDraft(event.target.value);
+          }}
           onBlur={() => {
             focusedRef.current = false;
+            if (cancelRef.current) {
+              cancelRef.current = false;
+              replaceDraft(format(value));
+              return;
+            }
             commit();
           }}
           onKeyDown={(event) => {
@@ -139,7 +155,9 @@ export function NumberField({
               event.preventDefault();
               event.currentTarget.blur();
             } else if (event.key === "Escape") {
-              setDraft(format(value));
+              event.preventDefault();
+              cancelRef.current = true;
+              replaceDraft(format(value));
               event.currentTarget.blur();
             }
           }}
@@ -169,22 +187,28 @@ export function CommitInput({
   testId,
   ariaLabel,
 }) {
-  const [draft, setDraft] = useState(value ?? "");
+  const [draft, setDraft] = useState(() => value ?? "");
+  const draftRef = useRef(value ?? "");
   const focusedRef = useRef(false);
+  const cancelRef = useRef(false);
+  const replaceDraft = (next) => {
+    draftRef.current = next;
+    setDraft(next);
+  };
 
   useEffect(() => {
-    if (!focusedRef.current) setDraft(value ?? "");
+    if (!focusedRef.current) replaceDraft(value ?? "");
   }, [value]);
 
   const commit = () => {
-    const next = draft.trim();
+    const next = (draftRef.current ?? "").trim();
     if (!next) {
-      setDraft(value ?? "");
+      replaceDraft(value ?? "");
       return;
     }
     if (next !== value) {
       const accepted = onCommit?.(next);
-      if (accepted === false) setDraft(value ?? "");
+      if (accepted === false) replaceDraft(value ?? "");
     }
   };
 
@@ -203,10 +227,19 @@ export function CommitInput({
         className={`${FP_INPUT} mt-1.5 ${inputClassName}`}
         onFocus={() => {
           focusedRef.current = true;
+          cancelRef.current = false;
         }}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          cancelRef.current = false;
+          replaceDraft(event.target.value);
+        }}
         onBlur={() => {
           focusedRef.current = false;
+          if (cancelRef.current) {
+            cancelRef.current = false;
+            replaceDraft(value ?? "");
+            return;
+          }
           commit();
         }}
         onKeyDown={(event) => {
@@ -214,7 +247,9 @@ export function CommitInput({
             event.preventDefault();
             event.currentTarget.blur();
           } else if (event.key === "Escape") {
-            setDraft(value ?? "");
+            event.preventDefault();
+            cancelRef.current = true;
+            replaceDraft(value ?? "");
             event.currentTarget.blur();
           }
         }}

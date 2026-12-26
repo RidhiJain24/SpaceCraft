@@ -1049,5 +1049,100 @@ runSuite({
         }
       },
     },
+    {
+      name: "Escape cancels numeric, object name and layer rename edits without saving",
+      async fn(t) {
+        const user = await app.setupDesigner(t.browser, t.baseURL, scope, {
+          label: "escape",
+          designName: "Escape Studio",
+        });
+        const { page, designId } = user;
+        try {
+          await addFromLibrary(page, "Sofa");
+          await page
+            .getByRole("heading", { name: "Sofa", exact: true })
+            .waitFor({ state: "visible" });
+          await clickSave(page);
+          await waitForEditorStatus(page, "saved");
+          const saved = await waitForDesign(
+            page,
+            designId,
+            (design) => design.furniture.length === 1,
+            "baseline sofa saved",
+          );
+          const baseItem = saved.furniture[0];
+
+          const patchRequests = [];
+          const detailRoute = new RegExp(`/api/designs/${designId}(\\?|$)`);
+          const onRequest = (request) => {
+            if (
+              request.method() === "PATCH" &&
+              detailRoute.test(new URL(request.url()).pathname)
+            ) {
+              patchRequests.push(request.url());
+            }
+          };
+          page.on("request", onRequest);
+
+          // Live numeric edits are reverted to the focus-start value on Escape.
+          const xInput = page.getByLabel("X", { exact: true });
+          await xInput.focus();
+          await xInput.fill("2");
+          assert.equal(await xInput.inputValue(), "2");
+          await xInput.press("Escape");
+          assert.equal(await xInput.inputValue(), "3");
+
+          // Object name edits are live in the Layers panel, then fully reverted.
+          const objectName = page.getByLabel("Object name", { exact: true });
+          await objectName.focus();
+          await objectName.fill("Temporary Name");
+          assert.deepEqual(await layerNames(page), ["Temporary Name"]);
+          await objectName.press("Escape");
+          assert.equal(await objectName.inputValue(), "Sofa");
+          assert.deepEqual(await layerNames(page), ["Sofa"]);
+
+          // Layer inline rename cancels on Escape and keeps the previous name.
+          await page.getByRole("button", { name: "Rename Sofa", exact: true }).click();
+          const renameInput = page.getByLabel("Layer name for Sofa", { exact: true });
+          await renameInput.waitFor({ state: "visible" });
+          await renameInput.fill("Temporary Layer");
+          await renameInput.press("Escape");
+          await renameInput.waitFor({ state: "detached" });
+          assert.deepEqual(await layerNames(page), ["Sofa"]);
+          assert.equal(await objectName.inputValue(), "Sofa");
+
+          // No history commit or autosave PATCH should result from cancellations.
+          await waitForEditorStatus(page, "saved");
+          await app.delay(2300);
+          page.off("request", onRequest);
+          assert.equal(
+            patchRequests.length,
+            0,
+            `cancelled edits must not trigger PATCH requests: ${patchRequests.join(", ")}`,
+          );
+          assert.equal(await editorStatus(page).getAttribute("data-status"), "saved");
+          const unchanged = await app.api.getDesign(page, designId);
+          assert.equal(unchanged.design.furniture.length, 1);
+          assert.equal(unchanged.design.furniture[0].label, undefined);
+          assertClose(unchanged.design.furniture[0].x, baseItem.x, 0.011, "cancelled sofa x");
+
+          // A valid edit still commits after cancelled interactions.
+          await xInput.fill("2.5");
+          await xInput.press("Enter");
+          await clickSave(page);
+          await waitForEditorStatus(page, "saved");
+          const committed = await waitForDesign(
+            page,
+            designId,
+            (design) =>
+              design.furniture.length === 1 && Math.abs(design.furniture[0].x - 2.5) < 0.011,
+            "post-cancel sofa x saved",
+          );
+          assertClose(committed.furniture[0].x, 2.5, 0.011, "post-cancel sofa x");
+        } finally {
+          await app.closeUsers(user);
+        }
+      },
+    },
   ],
 });

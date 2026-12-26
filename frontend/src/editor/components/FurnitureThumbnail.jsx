@@ -82,7 +82,7 @@ function FurnitureThumbnail({ type, finish }) {
             />
           ) : (
             <Group x={STAGE_WIDTH / 2} y={STAGE_HEIGHT / 2}>
-              <FurnitureShape type={type} width={width} height={height} finish={finish} />
+              <FurnitureShape type={type} width={width} height={height} finish={finish} item={catalogItem} />
             </Group>
           )}
         </Layer>

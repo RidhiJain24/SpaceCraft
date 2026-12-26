@@ -590,8 +590,16 @@ export function searchFurniture(query, categoryId = "all") {
       item.name,
       item.description,
       getCategoryName(item.category),
+      item.style,
+      item.family,
+      item.finishLabel,
       ...(item.keywords ?? []),
+      ...(item.tags ?? []),
+      ...(item.materials ?? []),
+      ...(item.finishOptions ?? []),
+      ...Object.values(item.traits ?? {}).map(String),
     ]
+      .filter(Boolean)
       .join(" ")
       .toLowerCase();
     return haystack.includes(needle);

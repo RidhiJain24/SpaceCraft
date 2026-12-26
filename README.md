@@ -6,12 +6,16 @@ designs to a personal library. It combines a single-room 2D/3D editor with a mul
 floor planner, real-time collaboration, version history and restore, and a private custom
 3D model library. It is a React + Vite frontend backed by an Express + MongoDB API.
 
+**Live Demo:** [https://spacecraft-dmy4.onrender.com](https://spacecraft-dmy4.onrender.com)  
+**GitHub Repository:** [https://github.com/RidhiJain24/SpaceCraft](https://github.com/RidhiJain24/SpaceCraft)
+
 The repository contains two independent packages (`backend/` and `frontend/`) and
 automated API/browser suites under `tests/`. There is no root `package.json`; run commands
-from the relevant package directory as shown below. No live production deployment or real
-secrets are included in the repository. For production, the backend can serve the built
-SPA same-origin with `SERVE_FRONTEND=true` so CSRF and session cookies are first-party and
-mobile browsers that block third-party cookies can still sign in.
+from the relevant package directory as shown below. SpaceCraft is already deployed and
+publicly accessible. Production credentials, secrets and private keys are never committed
+to GitHub. The production backend serves the frontend using a same-origin deployment with
+`SERVE_FRONTEND=true`, keeping CSRF and session cookies first-party so mobile browsers that
+block third-party cookies can still sign in.
 
 ## Contents
 
@@ -27,6 +31,7 @@ mobile browsers that block third-party cookies can still sign in.
 - [Real-Time Collaboration](#real-time-collaboration)
 - [Version History & Restore](#version-history--restore)
 - [Custom 3D Models (My Models)](#custom-3d-models-my-models)
+- [Built-in Asset Catalogue & Licences](#built-in-asset-catalogue--licences)
 - [Project Structure](#project-structure)
 - [Security Notes](#security-notes)
 
@@ -48,9 +53,11 @@ user data is shown.
 - **Accounts and sessions** — register, log in, log out, and stay signed in with an
   httpOnly JWT cookie. Mutating API requests are protected by CSRF tokens.
 - **Dashboard and design library** — create, list, reopen, and delete saved room designs.
-- **2D room editor** — pan/zoom floor plan with a 60-piece built-in furniture catalogue,
-  drag-and-drop placement, move/resize/rotate controls, finishes, custom proportions, and
-  undo/redo history.
+- **2D room editor** — pan/zoom floor plan with a 220-piece built-in catalogue (211 furniture
+  pieces plus 9 architectural doors and windows), drag-and-drop placement, move/resize/rotate
+  controls, finishes, custom proportions, and undo/redo history. Each furniture piece has a
+  paired 2D top-view renderer and 3D procedural model. See
+  [Built-in Asset Catalogue & Licences](#built-in-asset-catalogue--licences).
 - **Architecture** — doors and windows placed on any wall, with width/height/finish/swing
   controls and real wall openings.
 - **Layers** — reorder, rename, hide, lock, duplicate, and delete pieces; architecture and
@@ -205,10 +212,10 @@ awake for the duration of a full local run, since OS standby or a forced update 
 would interrupt the local servers and browser.
 
 The runner checks that the local API health endpoint and frontend are reachable, runs all
-ten suites sequentially in isolated subprocesses (158 checks total: 120 legacy API/browser
-checks plus 38 checks in the five structured suites, including the same-origin production
-regression suite), streams live output, and exits non-zero if any check fails. It prints
-and writes:
+eleven suites sequentially in isolated subprocesses (163 checks total: 120 legacy API/browser
+checks plus 43 checks in the six structured suites, including the expanded-catalogue suite
+and the same-origin production regression suite), streams live output, and exits non-zero if
+any check fails. It prints and writes:
 
 - **Self-contained HTML report** at `playwright-report/index.html` with passed, failed and
   skipped totals, a filterable per-suite table, error messages, and failure screenshots
@@ -315,22 +322,30 @@ MongoDB and the required local servers up:
   failed-request recovery, mobile navigation and accessibility basics (focus, dialog
   semantics, accessible names). Writes structured results and failure artifacts under
   `test-results/`.
-- `node tests/editor-e2e.cjs` - 2D/3D room editor browser suite (10 checks) covering
+- `node tests/editor-e2e.cjs` - 2D/3D room editor browser suite (11 checks) covering
   furniture add/move/resize/rotate/finish validation, layers rename/hide/lock/reorder/
   duplicate/delete, autosave and reload persistence, manual save, architectural doors,
   failed-save banner and retry, dirty exit choices, clear-room confirmation and undo, 3D
-  preview lock/return, keyboard shortcuts, and mobile editor drawers.
+  preview lock/return, keyboard shortcuts, mobile editor drawers, and Escape-cancel of
+  numeric, object-name and layer-rename edits without unwanted saves.
 - `node tests/models-e2e.cjs` - custom 3D model library browser suite (4 checks) covering
   client and server validation (unsupported, empty, external-reference, corrupt, oversize),
   failed upload retry, throttled upload progress, filename-derived names, WebGL preview,
   search, rename validation/cancel, delete confirmation and reload persistence. Test files
   are generated programmatically and cleaned up with their throwaway accounts.
-- `node tests/floorplan-e2e.cjs` - floor plan browser suite (10 checks) covering the plan
+- `node tests/floorplan-e2e.cjs` - floor plan browser suite (11 checks) covering the plan
   list, create dialog validation and unit switching, share dialog and delete confirmation,
   workspace room dialog/rename/duplicate/delete, autosave failure and retry, save-before-
   leaving dialog, cost planner estimates/budgets/room scopes/alternatives, 3D floor view,
-  shared viewer invitations and read-only workspace, mobile drawers, the 404 not-found page
-  and load-error retry recovery.
+  shared viewer invitations and read-only workspace, mobile drawers, the 404 not-found page,
+  load-error retry recovery, and Escape-cancel of plan name, room name, item label and
+  numeric field edits with no PATCH request.
+- `node tests/catalog-e2e.cjs` - expanded built-in catalogue suite (3 checks) covering
+  metadata and paired 2D/3D coverage for all 220 entries, frontend/backend allow-list, name,
+  finish and price parity, all 160 expanded furniture pieces persisted and rendered in the
+  2D workspace and 3D floor view with authoritative server-side pricing, and library search
+  metadata, placement, transforms, finish mapping, autosave/reload restoration and cost
+  totals.
 - `node tests/production-origin-e2e.cjs` - same-origin production regression suite (3
   checks). Starts the production server on a free loopback port with `SERVE_FRONTEND=true`
   and the built frontend, verifies SPA/API serving and cache headers, checks that a mobile
@@ -573,8 +588,8 @@ production frontend build, and a temporary `playwright-core` install with the ru
 Chrome. A random `JWT_SECRET` is generated per run and masked before being passed to the
 server. The workflow starts the API and Vite dev server against the isolated
 `spacecraft_ci` database, waits for both health checks, and runs the unified local suite
-with `node tests/run-e2e.cjs --mode local` (10 suites, 158 checks, including the
-same-origin production regression suite). On failure it prints
+with `node tests/run-e2e.cjs --mode local` (11 suites, 163 checks, including the
+expanded-catalogue suite and the same-origin production regression suite). On failure it prints
 server logs, and on every run it uploads the self-contained `playwright-report/` HTML report
 and normalized results plus `test-results/` logs, structured JSON, failure screenshots and
 traces, along with legacy `tests/*.png` and `tests/*.last-run.json` artifacts. Production
@@ -656,8 +671,9 @@ and their APIs are unchanged.
 
 ### Custom uploaded models in rooms
 
-- The **Library** tab lists both the 60-piece built-in furniture catalogue and the user's
-  uploaded **My Models** library (`.glb`/`.gltf`), with live availability. Uploaded models can
+- The **Library** tab lists both the 220-piece built-in catalogue (211 furniture pieces and
+  9 architectural doors/windows) and the user's uploaded **My Models** library
+  (`.glb`/`.gltf`), with live availability. Uploaded models can
   be placed into any room like furniture and are saved on the floor plan as custom items with
   a `modelId` reference.
 - If a referenced model is later deleted, existing plan items remain readable and are marked
@@ -1257,6 +1273,50 @@ Error responses use `{ "status": "error", "code": "...", "message": "..." }` (pl
 `MODEL_LIMIT_REACHED`, `MODEL_STORAGE_QUOTA_EXCEEDED`, `MODEL_NOT_FOUND`,
 `MODEL_FILE_MISSING`, and `MODEL_STORAGE_UNAVAILABLE`.
 
+## Built-in Asset Catalogue & Licences
+
+SpaceCraft ships a built-in planning catalogue of **220 assets**: **211 furniture pieces**
+and **9 architectural doors and windows**.
+
+- **Furniture coverage** — the original 51 furniture pieces keep their established IDs,
+  names, default finishes and bespoke 2D/3D renderers, now with added style, tag, material and
+  illustrative price metadata. The 160 expanded pieces cover living (26), bedroom (22),
+  dining (24), kitchen (19), office/study (18), bathroom (14), storage (16), and
+  lighting/decor/rugs (21).
+- **Styles** — Modern, Contemporary, Scandinavian, Minimalist, Luxury and Industrial.
+- **Metadata** — every furniture entry has a stable ID, display name, category, default
+  width/depth, style, tags, materials, finish options drawn from the seven shared finishes
+  (`linen`, `clay`, `olive`, `walnut`, `oak`, `charcoal`, `brass`), default finish and an
+  illustrative INR price. The frontend catalogue and backend allow-list/estimator share the
+  same IDs, names, default finishes and unit rates.
+- **Paired 2D/3D** — every expanded piece has a 2D top-view renderer and a matching 3D
+  procedural model, organised into 25 parametric families driven by per-asset traits, with
+  heights and prices reflected in the 3D viewer and cost planner. Architectural doors and
+  windows retain their existing 2D/3D renderers and only gain catalogue metadata.
+
+### Source and licence
+
+All built-in 2D shapes and 3D models are original procedural code authored for this
+repository (React/Konva vector geometry and Three.js / React Three Fiber primitives). No
+third-party models, textures, photographs, icons, or scraped or hotlinked assets are
+included in the built-in catalogue, and no external asset downloads are performed at
+runtime. The built-in assets are provided under the same terms as the SpaceCraft source
+repository; no separate third-party asset licence or attribution file is required. Names,
+dimensions, material descriptions and prices are original illustrative planning data, not
+manufacturer specifications or quotations. User-uploaded `.glb`/`.gltf` models remain the
+property of their uploaders and are stored privately per account.
+
+### Limitations
+
+- Procedural 2D silhouettes and 3D geometry are stylised planning representations rather
+  than photorealistic or manufacturer-exact CAD. Details are simplified for interactive
+  performance on large plans.
+- Assets within a parametric family share a builder with distinct trait-driven proportions,
+  details, finishes and dimensions; they are not individually sculpted one-off meshes.
+- Dimensions, material lists and prices are editable illustrative defaults for layout and
+  early-stage cost planning, not vendor quotes.
+- Custom uploaded models are not covered by the built-in catalogue licence.
+
 ## Project Structure
 
 ```text
@@ -1284,24 +1344,10 @@ frontend/
                    presence/role/connection UI)
     context/       auth and realtime socket providers
     customModels/  glTF/GLB preview loading and Three.js stage
-    editor/        catalogue data and 2D editor internals
-    editor3d/      built-in 3D models and room viewer
-    floorplan/     2D floor canvas, workspace, rooms/library/inspector,
-                   cost planner & pricing, 3D floor/room view, geometry helpers,
-                   plan realtime hook
-    pages/         landing, auth, dashboard, editor, floor plans, My Models
-    lib/           API client, formatting, model validation, realtime socket singleton
-  .env.example
-frontend/
-  src/
-    collaboration/ role labels, role descriptions, invitation status helpers
-    components/    UI, dashboard, editor, model dialogs, and collaboration/
-                   (ShareDialog, VersionHistoryDialog, InvitationsButton,
-                   presence/role/connection UI)
-    context/       auth and realtime socket providers
-    customModels/  glTF/GLB preview loading and Three.js stage
-    editor/        catalogue data and 2D editor internals
-    editor3d/      built-in 3D models and room viewer
+    editor/        catalogue data, expanded catalogue metadata (catalog/) and 2D
+                   editor/shape internals
+    editor3d/      built-in 3D models (including expanded parametric families) and
+                   room viewer
     floorplan/     2D floor canvas, workspace, rooms/library/inspector,
                    cost planner & pricing, 3D floor/room view, geometry helpers,
                    plan realtime hook
@@ -1312,9 +1358,10 @@ docs/
   screenshots/     curated README screenshots captured from demo data
 .github/
   workflows/       ci.yml (ephemeral MongoDB, build, and the unified E2E suite)
-tests/             unified runner (run-e2e.cjs), feature E2E specs, production smoke,
-                   support helpers, and legacy API/browser suites
-                   (legacy screenshots and *.last-run.json written here are gitignored)
+tests/             unified runner (run-e2e.cjs), feature E2E specs (including
+                   catalog-e2e.cjs), production smoke, support helpers, and legacy
+                   API/browser suites (legacy screenshots and *.last-run.json written
+                   here are gitignored)
 .gitignore
 README.md
 ```

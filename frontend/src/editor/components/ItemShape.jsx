@@ -45,5 +45,5 @@ export default function ItemShape({
     );
   }
 
-  return <FurnitureShape type={type} width={width} height={height} finish={finish} />;
+  return <FurnitureShape type={type} width={width} height={height} finish={finish} item={entry} />;
 }

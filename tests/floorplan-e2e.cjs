@@ -1367,5 +1367,151 @@ runSuite({
         }
       },
     },
+    {
+      name: "Escape cancels plan, room, item label and numeric edits without saving",
+      async fn(t) {
+        const user = await app.registerNewUser(t.browser, t.baseURL, scope, {
+          label: "escape",
+          name: "E2E Escape Tester",
+        });
+        const { page } = user;
+        try {
+          const planId = await app.createFloorPlanViaUI(page, t.baseURL, scope, {
+            name: "Escape Plan",
+            width: 12,
+            length: 10,
+          });
+          await waitWorkspace(page);
+          await app.addRoomViaWorkspace(page, {
+            name: "Escape Room",
+            type: "living",
+            width: 4,
+            length: 3,
+          });
+          const initialPlan = await waitPlanState(
+            page,
+            planId,
+            (plan) => plan.rooms?.length === 1,
+            "escape room saved",
+          );
+          await waitSaved(page);
+          const roomId = initialPlan.rooms[0].id;
+
+          // Place a piece so the item inspector fields are available.
+          await page.locator(`[data-testid="room-row-${roomId}"]`).click();
+          await page
+            .locator('[data-testid="left-aside"] [data-testid="panel-tab-library"]')
+            .click();
+          await page.locator('[data-testid="library-search"]').fill("Arc Floor Lamp");
+          const addButton = page.locator('[data-testid="add-builtin-floor-lamp-arc"]');
+          await addButton.waitFor({ state: "visible" });
+          await addButton.click();
+          const inspector = page.locator('[data-testid="item-inspector"]');
+          await inspector.waitFor({ state: "visible" });
+          const itemId = await inspector.getAttribute("data-item-id");
+          assert.ok(itemId, "placed item should expose an id");
+          const addedPlan = await waitPlanState(
+            page,
+            planId,
+            (plan) => plan.rooms?.[0]?.items?.length === 1,
+            "escape item saved",
+          );
+          await waitSaved(page);
+          const baseItem = addedPlan.rooms[0].items[0];
+
+          const patchRequests = [];
+          const detailRoute = new RegExp(`/api/floor-plans/${planId}(\\?|$)`);
+          const onRequest = (request) => {
+            if (
+              request.method() === "PATCH" &&
+              detailRoute.test(new URL(request.url()).pathname)
+            ) {
+              patchRequests.push(request.url());
+            }
+          };
+          page.on("request", onRequest);
+
+          // Item label and numeric fields restore the saved values on Escape.
+          const labelInput = page.locator('[data-testid="item-label-input"]');
+          await labelInput.fill("Should Not Save");
+          await labelInput.press("Escape");
+          assert.equal(await labelInput.inputValue(), "");
+
+          const xInput = page.locator('[data-testid="item-x-input"]');
+          const initialX = await xInput.inputValue();
+          await xInput.fill(initialX === "2" ? "2.5" : "2");
+          await xInput.press("Escape");
+          assert.equal(await xInput.inputValue(), initialX);
+
+          const widthInput = page.locator('[data-testid="item-width-input"]');
+          const initialWidth = await widthInput.inputValue();
+          await widthInput.fill("1.2");
+          await widthInput.press("Escape");
+          assert.equal(await widthInput.inputValue(), initialWidth);
+
+          // Plan name input restores the saved name on Escape.
+          const planName = page.locator('[data-testid="floor-plan-name-input"]');
+          await planName.fill("Should Not Save Plan");
+          await planName.press("Escape");
+          assert.equal(await planName.inputValue(), "Escape Plan");
+
+          // Room name (CommitInput) and room width (NumberField) also cancel.
+          await page.locator('[data-testid="left-aside"] [data-testid="panel-tab-rooms"]').click();
+          await page.locator(`[data-testid="room-row-${roomId}"]`).click();
+          await page
+            .locator(`[data-testid="room-inspector"][data-room-id="${roomId}"]`)
+            .waitFor({ state: "visible" });
+          const roomName = page.locator('[data-testid="room-name-input"]');
+          await roomName.fill("Should Not Save Room");
+          await roomName.press("Escape");
+          assert.equal(await roomName.inputValue(), "Escape Room");
+
+          const roomWidth = page.locator('[data-testid="room-width-input"]');
+          const initialRoomWidth = await roomWidth.inputValue();
+          await roomWidth.fill("5");
+          await roomWidth.press("Escape");
+          assert.equal(await roomWidth.inputValue(), initialRoomWidth);
+
+          // Wait past the autosave debounce: no PATCH should have been sent.
+          await app.delay(1300);
+          page.off("request", onRequest);
+          assert.equal(
+            patchRequests.length,
+            0,
+            `cancelled edits must not trigger PATCH requests: ${patchRequests.join(", ")}`,
+          );
+          assert.equal(
+            await page.locator('[data-testid="save-status"]').getAttribute("data-status"),
+            "saved",
+          );
+          const unchanged = await planState(page, planId);
+          assert.equal(unchanged.name, "Escape Plan");
+          const unchangedRoom = unchanged.rooms.find((room) => room.id === roomId);
+          assert.equal(unchangedRoom.name, "Escape Room");
+          assert.equal(unchangedRoom.width, initialPlan.rooms[0].width);
+          const unchangedItem = unchangedRoom.items.find((item) => item.id === itemId);
+          assert.equal(unchangedItem.label, undefined);
+          assert.equal(unchangedItem.x, baseItem.x);
+          assert.equal(unchangedItem.width, baseItem.width);
+
+          // Editing still commits normally after a cancelled edit.
+          await roomName.fill("Escape Room Renamed");
+          await roomName.press("Enter");
+          const renamedPlan = await waitPlanState(
+            page,
+            planId,
+            (plan) => plan.rooms?.find((room) => room.id === roomId)?.name === "Escape Room Renamed",
+            "post-cancel room rename saved",
+          );
+          await waitSaved(page);
+          assert.equal(
+            renamedPlan.rooms.find((room) => room.id === roomId).name,
+            "Escape Room Renamed",
+          );
+        } finally {
+          await app.closeUsers(user);
+        }
+      },
+    },
   ],
 });

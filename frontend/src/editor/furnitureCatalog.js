@@ -8,6 +8,11 @@ import {
   BUILTIN_ARCHITECTURE,
 } from "./catalog/architectureCatalog";
 import { CUSTOM_OBJECTS, getCustomObject } from "./catalog/customObjects";
+import {
+  EXPANDED_FURNITURE,
+  withArchitectureMetadata,
+  withLegacyMetadata,
+} from "./catalog/expandedCatalog";
 
 export const FURNITURE_DRAG_TYPE = "application/x-spacecraft-furniture";
 
@@ -86,8 +91,9 @@ export const FINISH_KEYS = FINISHES.map((finish) => finish.id);
 // The merged catalogue keeps built-ins, architectural elements and the (empty)
 // custom registry conceptually separate while exposing one stable interface.
 export const FURNITURE_CATALOG = [
-  ...BUILTIN_FURNITURE,
-  ...BUILTIN_ARCHITECTURE,
+  ...BUILTIN_FURNITURE.map(withLegacyMetadata),
+  ...EXPANDED_FURNITURE,
+  ...BUILTIN_ARCHITECTURE.map(withArchitectureMetadata),
   ...CUSTOM_OBJECTS,
 ];
 

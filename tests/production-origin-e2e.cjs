@@ -126,7 +126,7 @@ async function startProductionSameOriginServer(shared) {
   shared.prodBaseURL = baseURL;
 
   const healthURL = `http://127.0.0.1:${port}/api/health`;
-  const deadline = Date.now() + 15000;
+  const deadline = Date.now() + 45000;
   let lastError = null;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {

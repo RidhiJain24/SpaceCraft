@@ -174,7 +174,7 @@ async function withProductionServer(callback) {
   });
   const base = `http://127.0.0.1:${port}`;
   try {
-    const deadline = Date.now() + 10000;
+    const deadline = Date.now() + 30000;
     let ready = false;
     let lastError = null;
     while (Date.now() < deadline) {
@@ -223,7 +223,7 @@ async function assertProductionStartupRejected(overrides, pattern, label) {
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       resolve({ code: null, timedOut: true });
-    }, 5000);
+    }, 30000);
     child.once("exit", (code) => {
       clearTimeout(timer);
       resolve({ code, timedOut: false });

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { getCatalogDimensions } from "../editor/editorUtils";
+import { getCatalogDimensions, searchFurniture } from "../editor/editorUtils";
 import {
   FURNITURE_CATALOG,
   FURNITURE_CATEGORIES as CATEGORIES,
@@ -9,7 +9,7 @@ import {
 import { formatBytes, formatDate } from "../lib/format";
 import FurnitureThumbnail from "../editor/components/FurnitureThumbnail";
 import { PlusIcon, SearchIcon } from "../components/ui/Icons";
-import { unitLabel } from "./constants";
+import { formatMoney, unitLabel } from "./constants";
 import {
   FP_BTN,
   FP_BTN_OUTLINE,
@@ -43,15 +43,8 @@ export default function LibraryPanel({
   const normalized = query.trim().toLowerCase();
 
   const visibleFurniture = useMemo(() => {
-    return FURNITURE_ONLY.filter((entry) => {
-      if (category !== "all" && entry.category !== category) return false;
-      if (!normalized) return true;
-      return (
-        entry.name.toLowerCase().includes(normalized) ||
-        getCategoryName(entry.category).toLowerCase().includes(normalized)
-      );
-    });
-  }, [category, normalized]);
+    return searchFurniture(query, category).filter((entry) => entry.kind === "furniture");
+  }, [category, query]);
 
   const visibleModels = useMemo(() => {
     if (!normalized) return models ?? [];
@@ -209,9 +202,17 @@ export default function LibraryPanel({
                       </span>
                       <span
                         className="mt-0.5 block truncate font-sans text-[0.72rem] text-taupe"
-                        title={`${getCategoryName(entry.category)} furniture`}
+                        title={`${getCategoryName(entry.category)} furniture${
+                          entry.materials?.length ? ` · ${entry.materials.join(", ")}` : ""
+                        }`}
                       >
                         {dims.width} &times; {dims.height} {unitLabel(unit)}
+                      </span>
+                      <span className="mt-0.5 block truncate font-sans text-[0.68rem] font-medium text-taupe">
+                        {entry.style ?? "Contemporary"}
+                        {typeof entry.price === "number"
+                          ? ` · ${formatMoney(entry.price, "INR")}`
+                          : ""}
                       </span>
                     </span>
                     <button
